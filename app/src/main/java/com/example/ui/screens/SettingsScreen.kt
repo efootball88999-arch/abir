@@ -1,0 +1,1007 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.os.Build
+import android.text.format.Formatter
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FormatSize
+import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardReturn
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Vibration
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.auth.signOutUser
+import com.example.model.UiState
+import com.example.notifications.PipChatMonitorService
+import com.example.notifications.PipNotificationHelper
+import com.example.settings.AppFontSize
+import com.example.settings.AppLanguage
+import com.example.settings.AppSettingsStore
+import com.example.settings.ChatCustomizationStore
+import com.example.settings.ChatTranslateLanguage
+import com.example.settings.TranslateLanguage
+import com.example.settings.VideoCallResolution
+import com.example.ui.components.BartaAvatar
+import com.example.ui.components.LiquidGlass
+import com.example.ui.components.LiquidGlassBackdrop
+import com.example.ui.components.LiquidGlassNotificationController
+import com.example.ui.components.liquidGlassSurface
+import com.example.ui.theme.AppAccentStyle
+import com.example.ui.theme.AppAppearanceStore
+import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.LocalBartaColors
+import com.example.viewmodel.MainViewModel
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    viewModel: MainViewModel,
+    onBack: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onOpenChatAppearance: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val bartaColors = LocalBartaColors.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val settings by AppSettingsStore.settings.collectAsStateWithLifecycle()
+    val appearance by AppAppearanceStore.settings.collectAsStateWithLifecycle()
+    val chatCustom by ChatCustomizationStore.globalConfig.collectAsStateWithLifecycle()
+    val profileState by viewModel.profileState.collectAsStateWithLifecycle()
+    val profile = (profileState as? UiState.Success)?.data
+
+    var hasNotifPermission by remember {
+        mutableStateOf(PipNotificationHelper.hasNotificationPermission(context))
+    }
+    var cacheBytes by remember {
+        mutableLongStateOf(AppSettingsStore.computeCacheSizeBytes(context))
+    }
+    var showLanguageDialog by remember { mutableStateOf(false) }
+    var showResolutionDialog by remember { mutableStateOf(false) }
+    var showSpeakLangDialog by remember { mutableStateOf(false) }
+    var showHearLangDialog by remember { mutableStateOf(false) }
+    var showChatTargetLangDialog by remember { mutableStateOf(false) }
+    var showSecretGuideDialog by remember { mutableStateOf(false) }
+
+    val testNotifSentMsg = stringResource(R.string.settings_test_notification_sent)
+    val cacheClearedMsg = stringResource(R.string.settings_cache_cleared)
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted
+        if (granted && settings.backgroundServiceEnabled) {
+            PipChatMonitorService.startIfAllowed(context)
+        }
+    }
+
+    LiquidGlassBackdrop(isDark = bartaColors.isDark) {
+    Scaffold(
+        containerColor = Color.Transparent,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.settings_title), fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("settings_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back)
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = bartaColors.headerContainer,
+                    titleContentColor = bartaColors.onHeaderContainer,
+                    navigationIconContentColor = bartaColors.onHeaderContainer
+                )
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // 1. Account & Profile
+            item {
+                SettingsSectionHeader(stringResource(R.string.settings_section_account))
+                SettingsGroupCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenProfile)
+                            .padding(14.dp)
+                            .testTag("settings_open_profile_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        BartaAvatar(
+                            name = profile?.displayName.orEmpty().ifBlank { "PipChat" },
+                            colorHex = profile?.avatarColorHex.orEmpty().ifBlank { "#4F46E5" },
+                            photoBase64 = profile?.photoBase64.orEmpty(),
+                            isOnline = settings.showOnlineStatus,
+                            size = 52.dp
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = profile?.displayName.orEmpty().ifBlank { stringResource(R.string.profile_title) },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_profile_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // 2. Language & Appearance
+            item {
+                SettingsSectionHeader(stringResource(R.string.settings_section_appearance))
+                SettingsGroupCard {
+                    SettingsActionRow(
+                        icon = Icons.Filled.Palette,
+                        title = "Chat Appearance & Themes",
+                        subtitle = "${chatCustom.bubbleStyle.displayName} • Avatars, colors, fonts & live preview",
+                        onClick = onOpenChatAppearance,
+                        testTag = "settings_chat_appearance_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.Filled.Language,
+                        title = stringResource(R.string.settings_language),
+                        subtitle = settings.language.nativeName,
+                        onClick = { showLanguageDialog = true },
+                        testTag = "settings_language_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+
+                    // Theme mode chips
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(Icons.Filled.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                text = stringResource(R.string.settings_theme),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val labels = mapOf(
+                                AppThemeMode.SYSTEM to stringResource(R.string.settings_theme_system),
+                                AppThemeMode.LIGHT to stringResource(R.string.settings_theme_light),
+                                AppThemeMode.DARK to stringResource(R.string.settings_theme_dark)
+                            )
+                            AppThemeMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = appearance.themeMode == mode,
+                                    onClick = { AppAppearanceStore.setThemeMode(context, mode) },
+                                    label = { Text(labels[mode].orEmpty()) }
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = stringResource(R.string.settings_accent),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            AppAccentStyle.entries.forEach { accent ->
+                                val selected = appearance.accentStyle == accent
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(accent.primaryLight)
+                                        .border(
+                                            width = if (selected) 3.dp else 1.dp,
+                                            color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                            shape = CircleShape
+                                        )
+                                        .clickable { AppAppearanceStore.setAccentStyle(context, accent) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+
+                    // Font size chips
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(Icons.Filled.FormatSize, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                text = stringResource(R.string.settings_font_size),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val fontLabels = mapOf(
+                                AppFontSize.SMALL to stringResource(R.string.settings_font_small),
+                                AppFontSize.NORMAL to stringResource(R.string.settings_font_normal),
+                                AppFontSize.LARGE to stringResource(R.string.settings_font_large)
+                            )
+                            AppFontSize.entries.forEach { size ->
+                                FilterChip(
+                                    selected = settings.fontSize == size,
+                                    onClick = { AppSettingsStore.update(context) { it.copy(fontSize = size) } },
+                                    label = { Text(fontLabels[size].orEmpty()) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Notifications & Background Call Alerts
+            item {
+                SettingsSectionHeader(stringResource(R.string.settings_section_notifications))
+                SettingsGroupCard {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        SettingsActionRow(
+                            icon = Icons.Filled.NotificationsActive,
+                            title = stringResource(R.string.settings_notification_perm),
+                            subtitle = if (hasNotifPermission) {
+                                stringResource(R.string.settings_notification_perm_granted)
+                            } else {
+                                stringResource(R.string.settings_notification_perm_needed)
+                            },
+                            onClick = {
+                                if (!hasNotifPermission) {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            },
+                            testTag = "settings_notif_perm_row"
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.Notifications,
+                        title = stringResource(R.string.settings_msg_notifications),
+                        subtitle = stringResource(R.string.settings_msg_notifications_desc),
+                        checked = settings.notificationsEnabled,
+                        onCheckedChange = { checked ->
+                            AppSettingsStore.update(context) { it.copy(notificationsEnabled = checked) }
+                        },
+                        testTag = "settings_msg_notif_switch"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.Call,
+                        title = stringResource(R.string.settings_call_notifications),
+                        subtitle = stringResource(R.string.settings_call_notifications_desc),
+                        checked = settings.callAlertsEnabled,
+                        onCheckedChange = { checked ->
+                            AppSettingsStore.update(context) { it.copy(callAlertsEnabled = checked) }
+                        },
+                        testTag = "settings_call_notif_switch"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.Vibration,
+                        title = stringResource(R.string.settings_vibration),
+                        subtitle = null,
+                        checked = settings.vibrationEnabled,
+                        onCheckedChange = { checked ->
+                            AppSettingsStore.update(context) { it.copy(vibrationEnabled = checked) }
+                        },
+                        testTag = "settings_vibration_switch"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.Sync,
+                        title = stringResource(R.string.settings_bg_service),
+                        subtitle = stringResource(R.string.settings_bg_service_desc),
+                        checked = settings.backgroundServiceEnabled,
+                        onCheckedChange = { checked ->
+                            AppSettingsStore.update(context) { it.copy(backgroundServiceEnabled = checked) }
+                            if (checked) {
+                                if (!hasNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    PipChatMonitorService.startIfAllowed(context)
+                                }
+                            } else {
+                                PipChatMonitorService.stop(context)
+                            }
+                        },
+                        testTag = "settings_bg_service_switch"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.Filled.NotificationsActive,
+                        title = stringResource(R.string.settings_test_notification),
+                        subtitle = null,
+                        onClick = {
+                            LiquidGlassNotificationController.showMessage(
+                                title = "PipChat",
+                                message = "✨ Liquid Glass notification animation is active!",
+                                avatarColorHex = "#745AF6",
+                                isAccentAqua = false
+                            )
+                            if (!hasNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                PipNotificationHelper.showTestNotification(context)
+                                scope.launch { snackbarHostState.showSnackbar(testNotifSentMsg) }
+                            }
+                        },
+                        testTag = "settings_test_notif_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.Filled.AutoAwesome,
+                        title = "Preview Liquid Glass Notification",
+                        subtitle = "See the animated glass banner, shimmer & glow",
+                        onClick = {
+                            LiquidGlassNotificationController.showMessage(
+                                title = profile?.displayName?.ifBlank { "PipChat" } ?: "PipChat",
+                                message = "Hey! This is your new Liquid Glass animated notification.",
+                                avatarColorHex = profile?.avatarColorHex?.ifBlank { "#4CCDC1" } ?: "#4CCDC1",
+                                avatarPhotoBase64 = profile?.photoBase64.orEmpty(),
+                                isAccentAqua = true
+                            )
+                        },
+                        testTag = "settings_preview_liquid_notif_row"
+                    )
+                }
+            }
+
+            // 4. Calls & Video Resolution
+            item {
+                SettingsSectionHeader(stringResource(R.string.settings_section_calls))
+                SettingsGroupCard {
+                    SettingsActionRow(
+                        icon = Icons.Filled.HighQuality,
+                        title = stringResource(R.string.settings_video_resolution),
+                        subtitle = settings.videoResolution.label,
+                        onClick = { showResolutionDialog = true },
+                        testTag = "settings_video_resolution_row"
+                    )
+                }
+            }
+
+            // 5. Live Voice Translate
+            item {
+                SettingsSectionHeader(stringResource(R.string.settings_section_translation))
+                SettingsGroupCard {
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.Translate,
+                        title = stringResource(R.string.settings_live_translate),
+                        subtitle = stringResource(R.string.settings_live_translate_desc),
+                        checked = settings.liveTranslateEnabled,
+                        onCheckedChange = { checked ->
+                            AppSettingsStore.update(context) { it.copy(liveTranslateEnabled = checked) }
+                        },
+                        testTag = "settings_live_translate_switch"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.Filled.Language,
+                        title = stringResource(R.string.settings_speak_language),
+                        subtitle = settings.translateSpeakLang.nativeLabel,
+                        onClick = { showSpeakLangDialog = true },
+                        testTag = "settings_speak_lang_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.Filled.Translate,
+                        title = stringResource(R.string.settings_hear_language),
+                        subtitle = settings.translateHearLang.nativeLabel,
+                        onClick = { showHearLangDialog = true },
+                        testTag = "settings_hear_lang_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.AutoAwesome,
+                        title = stringResource(R.string.ai_chat_translate_title),
+                        subtitle = stringResource(R.string.ai_chat_translate_desc),
+                        checked = settings.aiChatTranslateEnabled,
+                        onCheckedChange = { checked ->
+                            AppSettingsStore.update(context) { it.copy(aiChatTranslateEnabled = checked) }
+                        },
+                        testTag = "settings_ai_chat_translate_switch"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.Filled.Language,
+                        title = stringResource(R.string.ai_chat_translate_target_lang),
+                        subtitle = "${settings.aiChatTargetLang.nativeLabel} (${settings.aiChatTargetLang.englishName})",
+                        onClick = { showChatTargetLangDialog = true },
+                        testTag = "settings_ai_chat_target_lang_row"
+                    )
+                }
+            }
+
+            // 6. Privacy
+            item {
+                SettingsSectionHeader(stringResource(R.string.settings_section_privacy))
+                SettingsGroupCard {
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.Visibility,
+                        title = stringResource(R.string.settings_online_status),
+                        subtitle = stringResource(R.string.settings_online_status_desc),
+                        checked = settings.showOnlineStatus,
+                        onCheckedChange = { checked ->
+                            AppSettingsStore.update(context) { it.copy(showOnlineStatus = checked) }
+                        },
+                        testTag = "settings_online_switch"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.DoneAll,
+                        title = stringResource(R.string.settings_read_receipts),
+                        subtitle = stringResource(R.string.settings_read_receipts_desc),
+                        checked = settings.readReceiptsEnabled,
+                        onCheckedChange = { checked ->
+                            AppSettingsStore.update(context) { it.copy(readReceiptsEnabled = checked) }
+                        },
+                        testTag = "settings_read_receipts_switch"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.Person,
+                        title = stringResource(R.string.settings_typing_indicator),
+                        subtitle = stringResource(R.string.settings_typing_indicator_desc),
+                        checked = settings.typingIndicatorEnabled,
+                        onCheckedChange = { checked ->
+                            AppSettingsStore.update(context) { it.copy(typingIndicatorEnabled = checked) }
+                        },
+                        testTag = "settings_typing_switch"
+                    )
+                }
+            }
+
+            // 7. Chats
+            item {
+                SettingsSectionHeader(stringResource(R.string.settings_section_chats))
+                SettingsGroupCard {
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.KeyboardReturn,
+                        title = stringResource(R.string.settings_enter_to_send),
+                        subtitle = null,
+                        checked = settings.enterToSend,
+                        onCheckedChange = { checked ->
+                            AppSettingsStore.update(context) { it.copy(enterToSend = checked) }
+                        },
+                        testTag = "settings_enter_to_send_switch"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.Download,
+                        title = stringResource(R.string.settings_auto_download),
+                        subtitle = stringResource(R.string.settings_auto_download_desc),
+                        checked = settings.autoDownloadMedia,
+                        onCheckedChange = { checked ->
+                            AppSettingsStore.update(context) { it.copy(autoDownloadMedia = checked) }
+                        },
+                        testTag = "settings_auto_download_switch"
+                    )
+                }
+            }
+
+            // 8. Storage & Data
+            item {
+                SettingsSectionHeader(stringResource(R.string.settings_section_storage))
+                SettingsGroupCard {
+                    val formattedSize = remember(cacheBytes) {
+                        Formatter.formatShortFileSize(context, cacheBytes)
+                    }
+                    SettingsActionRow(
+                        icon = Icons.Filled.DeleteSweep,
+                        title = stringResource(R.string.settings_clear_cache),
+                        subtitle = stringResource(R.string.settings_cache_size, formattedSize),
+                        onClick = {
+                            cacheBytes = AppSettingsStore.clearAppCache(context)
+                            scope.launch { snackbarHostState.showSnackbar(cacheClearedMsg) }
+                        },
+                        testTag = "settings_clear_cache_row"
+                    )
+                }
+            }
+
+            // 9. About & Sign Out
+            item {
+                SettingsSectionHeader(stringResource(R.string.settings_section_about))
+                SettingsGroupCard {
+                    SettingsActionRow(
+                        icon = Icons.Filled.Lock,
+                        title = stringResource(R.string.about_secret_guide_title),
+                        subtitle = stringResource(R.string.about_secret_guide_subtitle),
+                        onClick = { showSecretGuideDialog = true },
+                        testTag = "settings_secret_guide_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.Filled.Info,
+                        title = stringResource(R.string.settings_app_version),
+                        subtitle = stringResource(R.string.settings_fcm_note),
+                        onClick = { showSecretGuideDialog = true },
+                        testTag = "settings_about_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.AutoMirrored.Filled.Logout,
+                        title = stringResource(R.string.action_sign_out),
+                        subtitle = profile?.email,
+                        onClick = {
+                            PipChatMonitorService.stop(context)
+                            signOutUser(credentialManager, scope)
+                        },
+                        tint = MaterialTheme.colorScheme.error,
+                        testTag = "settings_sign_out_row"
+                    )
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+    }
+
+    if (showLanguageDialog) {
+        OptionSelectionDialog(
+            title = stringResource(R.string.settings_language),
+            options = AppLanguage.entries.map { it to it.nativeName },
+            selected = settings.language,
+            onSelect = { lang ->
+                showLanguageDialog = false
+                AppSettingsStore.update(context) { it.copy(language = lang) }
+            },
+            onDismiss = { showLanguageDialog = false }
+        )
+    }
+
+    if (showResolutionDialog) {
+        OptionSelectionDialog(
+            title = stringResource(R.string.settings_video_resolution),
+            options = VideoCallResolution.entries.map { it to it.label },
+            selected = settings.videoResolution,
+            onSelect = { res ->
+                showResolutionDialog = false
+                AppSettingsStore.update(context) { it.copy(videoResolution = res) }
+            },
+            onDismiss = { showResolutionDialog = false }
+        )
+    }
+
+    if (showSpeakLangDialog) {
+        OptionSelectionDialog(
+            title = stringResource(R.string.settings_speak_language),
+            options = TranslateLanguage.entries.map { it to it.nativeLabel },
+            selected = settings.translateSpeakLang,
+            onSelect = { lang ->
+                showSpeakLangDialog = false
+                AppSettingsStore.update(context) { it.copy(translateSpeakLang = lang) }
+            },
+            onDismiss = { showSpeakLangDialog = false }
+        )
+    }
+
+    if (showHearLangDialog) {
+        OptionSelectionDialog(
+            title = stringResource(R.string.settings_hear_language),
+            options = TranslateLanguage.entries.map { it to it.nativeLabel },
+            selected = settings.translateHearLang,
+            onSelect = { lang ->
+                showHearLangDialog = false
+                AppSettingsStore.update(context) { it.copy(translateHearLang = lang) }
+            },
+            onDismiss = { showHearLangDialog = false }
+        )
+    }
+
+    if (showChatTargetLangDialog) {
+        OptionSelectionDialog(
+            title = stringResource(R.string.ai_chat_translate_pick_lang),
+            options = ChatTranslateLanguage.entries.map { it to "${it.nativeLabel} • ${it.englishName}" },
+            selected = settings.aiChatTargetLang,
+            onSelect = { lang ->
+                showChatTargetLangDialog = false
+                AppSettingsStore.update(context) { it.copy(aiChatTargetLang = lang) }
+            },
+            onDismiss = { showChatTargetLangDialog = false }
+        )
+    }
+
+    if (showSecretGuideDialog) {
+        SecretChatGuideDialog(onDismiss = { showSecretGuideDialog = false })
+    }
+}
+
+@Composable
+private fun SecretChatGuideDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.Lock,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(
+                text = stringResource(R.string.about_secret_guide_title),
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.about_secret_intro),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                SecretCommandGuideCard(
+                    title = stringResource(R.string.about_cmd_setup_title),
+                    example = "(4826) CONFIRM",
+                    description = stringResource(R.string.about_cmd_setup_desc)
+                )
+                SecretCommandGuideCard(
+                    title = stringResource(R.string.about_cmd_unlock_title),
+                    example = "4826",
+                    description = stringResource(R.string.about_cmd_unlock_desc)
+                )
+                SecretCommandGuideCard(
+                    title = stringResource(R.string.about_cmd_change_title),
+                    example = "(4826) Change (7391)",
+                    description = stringResource(R.string.about_cmd_change_desc)
+                )
+                SecretCommandGuideCard(
+                    title = stringResource(R.string.about_cmd_delete_title),
+                    example = "(4826) DELETE",
+                    description = stringResource(R.string.about_cmd_delete_desc)
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.about_secret_security_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Text(
+                            text = stringResource(R.string.about_secret_security_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.about_secret_close_btn))
+            }
+        }
+    )
+}
+
+@Composable
+private fun SecretCommandGuideCard(
+    title: String,
+    example: String,
+    description: String
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Text(
+                    text = example,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
+    )
+}
+
+@Composable
+private fun SettingsGroupCard(content: @Composable ColumnScope.() -> Unit) {
+    val isDark = LocalBartaColors.current.isDark
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlassSurface(
+                shape = LiquidGlass.CardShape,
+                isDark = isDark,
+                shadowElevation = 6.dp
+            )
+    ) {
+        Column(content = content)
+    }
+}
+
+@Composable
+private fun SettingsActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String?,
+    onClick: () -> Unit,
+    tint: Color = MaterialTheme.colorScheme.primary,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (tint == MaterialTheme.colorScheme.error) tint else MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Medium
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String?,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(22.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun <T> OptionSelectionDialog(
+    title: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                options.forEach { (value, label) ->
+                    Surface(
+                        onClick = { onSelect(value) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (value == selected) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                        } else {
+                            Color.Transparent
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            RadioButton(selected = value == selected, onClick = { onSelect(value) })
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(text = label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel_button))
+            }
+        }
+    )
+}

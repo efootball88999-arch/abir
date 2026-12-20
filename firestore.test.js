@@ -1,0 +1,773 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ALICE_UID = "alice_123";
+const BOB_UID = "bob_456";
+const CHARLIE_UID = "charlie_789";
+
+const [emulatorHost, emulatorPortStr] = (
+  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
+).split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+test("Unauthenticated user: denied on all collections", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 1000);
+
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("handles").doc("alice_123").get());
+  await assertFails(unauthDb.collection("chats").where("memberUids", "array-contains", ALICE_UID).get());
+  await assertFails(unauthDb.collection("statuses").where("viewerUids", "array-contains", ALICE_UID).get());
+  await assertFails(
+    unauthDb.collection("chats").doc("chat_1").set({
+      chatType: "self",
+      title: "Saved",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID],
+      lastMessageText: "",
+      lastMessageSenderId: "",
+      lastMessageSenderName: "",
+      lastMessageType: "text",
+      pinnedByUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
+test("Private user profiles & contacts: strict owner isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Alice creates her own profile (with email PII)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice Rahman",
+      email: "alice@example.com",
+      handle: "alice_123",
+      about: "Hello Barta!",
+      avatarColorHex: "#00A884",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob cannot read or list Alice's private profile
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("users").get());
+
+  // Alice cannot inject ghost fields or change immutable createdAt
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      isAdmin: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Alice creates & lists her own contact
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("contacts").doc(BOB_UID).set({
+      ownerId: ALICE_UID,
+      contactUid: BOB_UID,
+      contactHandle: "bob_456",
+      displayName: "Bob Hasan",
+      about: "Busy",
+      avatarColorHex: "#128C7E",
+      favorite: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("contacts").get()
+  );
+
+  // Bob cannot read Alice's contacts
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("contacts").get()
+  );
+});
+
+test("Public handles: single-doc get allowed, blanket list denied, owner-only writes", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    aliceDb.collection("handles").doc("alice_123").set({
+      userId: ALICE_UID,
+      handle: "alice_123",
+      displayName: "Alice Rahman",
+      about: "Available",
+      avatarColorHex: "#00A884",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob can look up Alice's exact handle by ID
+  await assertSucceeds(bobDb.collection("handles").doc("alice_123").get());
+
+  // Blanket list of all handles fails; Bob querying his own handles succeeds
+  await assertFails(bobDb.collection("handles").get());
+  await assertSucceeds(bobDb.collection("handles").where("userId", "==", BOB_UID).get());
+
+  // Bob cannot overwrite Alice's handle
+  await assertFails(
+    bobDb.collection("handles").doc("alice_123").update({
+      displayName: "Hijacked",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Chats and Messages: member-scoped queries, denormalized memberUids, partial updates, non-member denial", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = new Date(Date.now() - 3000);
+
+  // Reading non-existent chat/message/status documents must cleanly resolve to missing (not PERMISSION_DENIED)
+  await assertSucceeds(aliceDb.collection("chats").doc("dm_alice_bob_new").get());
+  await assertSucceeds(aliceDb.collection("chats").doc("dm_alice_bob_new").collection("messages").doc("welcome_1").get());
+  await assertSucceeds(aliceDb.collection("statuses").doc("non_existent_status").get());
+
+  // Alice creates a direct chat with Bob
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_ab").set({
+      chatType: "direct",
+      title: "Bob Hasan",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      peerAId: ALICE_UID,
+      peerAName: "Alice Rahman",
+      peerAColor: "#00A884",
+      peerBId: BOB_UID,
+      peerBName: "Bob Hasan",
+      peerBColor: "#128C7E",
+      lastMessageText: "",
+      lastMessageSenderId: "",
+      lastMessageSenderName: "",
+      lastMessageType: "text",
+      pinnedByUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Unfiltered chats query fails; member-scoped query succeeds
+  await assertFails(aliceDb.collection("chats").get());
+  await assertSucceeds(
+    bobDb.collection("chats").where("memberUids", "array-contains", BOB_UID).get()
+  );
+
+  // Charlie cannot read chat_ab
+  await assertFails(charlieDb.collection("chats").doc("chat_ab").get());
+
+  // Alice sends a message in chat_ab (no @DocumentId `id` field)
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_ab").collection("messages").doc("msg_1").set({
+      chatId: "chat_ab",
+      senderId: ALICE_UID,
+      senderName: "Alice Rahman",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "আসসালামু আলাইকুম!",
+      messageType: "text",
+      starredByUids: [],
+      readByUids: [ALICE_UID],
+      edited: false,
+      deleted: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Reject message with @DocumentId `id` field inside payload
+  await assertFails(
+    aliceDb.collection("chats").doc("chat_ab").collection("messages").doc("msg_bad").set({
+      id: "msg_bad",
+      chatId: "chat_ab",
+      senderId: ALICE_UID,
+      senderName: "Alice Rahman",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Bad id field",
+      messageType: "text",
+      starredByUids: [],
+      readByUids: [ALICE_UID],
+      edited: false,
+      deleted: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob updates chat lastMessage preview
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_ab").update({
+      lastMessageText: "আসসালামু আলাইকুম!",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageSenderName: "Alice Rahman",
+      lastMessageType: "text",
+      lastMessageAt: new Date(Date.now() - 1000),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Bob reacts to Alice's message & marks read, but cannot edit Alice's text
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_ab").collection("messages").doc("msg_1").update({
+      reaction: "❤️",
+      readByUids: [ALICE_UID, BOB_UID],
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc("chat_ab").collection("messages").doc("msg_1").update({
+      text: "Tampered text",
+      edited: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Member-scoped messages query succeeds for Bob; unfiltered fails; Charlie denied
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_ab").collection("messages").where("memberUids", "array-contains", BOB_UID).get()
+  );
+  await assertFails(
+    bobDb.collection("chats").doc("chat_ab").collection("messages").get()
+  );
+  await assertFails(
+    charlieDb.collection("chats").doc("chat_ab").collection("messages").doc("msg_1").get()
+  );
+  await assertFails(
+    charlieDb.collection("chats").doc("chat_ab").collection("messages").where("memberUids", "array-contains", ALICE_UID).get()
+  );
+});
+
+test("Statuses: scoped to viewerUids and immutable authorId", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_1").set({
+      authorId: ALICE_UID,
+      authorName: "Alice Rahman",
+      authorAvatarColor: "#00A884",
+      text: "সুন্দর একটি দিন!",
+      backgroundHex: "#075E54",
+      viewerUids: [ALICE_UID, BOB_UID],
+      viewedByUids: [ALICE_UID],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("statuses").where("viewerUids", "array-contains", BOB_UID).get()
+  );
+  await assertSucceeds(
+    bobDb.collection("statuses").doc("st_1").update({
+      viewedByUids: [ALICE_UID, BOB_UID],
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Charlie is not in viewerUids
+  await assertFails(charlieDb.collection("statuses").doc("st_1").get());
+  await assertFails(charlieDb.collection("statuses").get());
+});
+
+test("Media messages and Audio/Video calls: member-scoped, terminal state locking, non-member denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = new Date(Date.now() - 3000);
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_ab").set({
+      chatType: "direct",
+      title: "Bob Hasan",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      lastMessageText: "",
+      lastMessageSenderId: "",
+      lastMessageSenderName: "",
+      lastMessageType: "text",
+      pinnedByUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Send photo & video messages
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_ab").collection("messages").doc("img_1").set({
+      chatId: "chat_ab",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "📷 ছবি",
+      messageType: "image",
+      mediaBase64: "dGVzdA==",
+      mediaMimeType: "image/jpeg",
+      starredByUids: [],
+      readByUids: [ALICE_UID],
+      edited: false,
+      deleted: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_ab").collection("messages").doc("vid_1").set({
+      chatId: "chat_ab",
+      senderId: BOB_UID,
+      senderName: "Bob",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "🎥 ভিডিও",
+      messageType: "video",
+      thumbBase64: "dGh1bWI=",
+      mediaMimeType: "video/mp4",
+      mediaDurationMs: 5200,
+      starredByUids: [],
+      readByUids: [BOB_UID],
+      edited: false,
+      deleted: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Initiate a video call
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").set({
+      chatId: "chat_ab",
+      callerId: ALICE_UID,
+      callerName: "Alice",
+      callerColorHex: "#00A884",
+      calleeId: BOB_UID,
+      calleeName: "Bob",
+      calleeColorHex: "#128C7E",
+      memberUids: [ALICE_UID, BOB_UID],
+      callType: "video",
+      status: "ringing",
+      callerMuted: false,
+      calleeMuted: false,
+      callerVideoOn: true,
+      calleeVideoOn: true,
+      durationSeconds: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Charlie cannot read or hijack the call
+  await assertFails(charlieDb.collection("calls").doc("call_1").get());
+  await assertFails(charlieDb.collection("calls").get());
+  await assertFails(
+    charlieDb.collection("calls").doc("call_1").update({
+      status: "connected",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Bob accepts and mutes; Alice ends call
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_1").update({
+      status: "connected",
+      calleeMuted: true,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").update({
+      status: "ended",
+      durationSeconds: 18,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Terminal state locking: cannot reactivate an ended call
+  await assertFails(
+    bobDb.collection("calls").doc("call_1").update({
+      status: "connected",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+
+test("Call signaling (SDP/ICE) and relay media subcollections: member-scoped, non-member denied, locked when ended", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = new Date(Date.now() - 3000);
+
+  // Cannot bypass ringing status on create
+  await assertFails(
+    aliceDb.collection("calls").doc("call_sig").set({
+      chatId: "chat_ab",
+      callerId: ALICE_UID,
+      callerName: "Alice",
+      callerColorHex: "#00A884",
+      calleeId: BOB_UID,
+      calleeName: "Bob",
+      calleeColorHex: "#128C7E",
+      memberUids: [ALICE_UID, BOB_UID],
+      callType: "video",
+      status: "connected",
+      callerMuted: false,
+      calleeMuted: false,
+      callerVideoOn: true,
+      calleeVideoOn: true,
+      durationSeconds: 0,
+      mediaMode: "webrtc",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Create ringing first (rules require ringing on create)
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_rtc").set({
+      chatId: "chat_ab",
+      callerId: ALICE_UID,
+      callerName: "Alice",
+      callerColorHex: "#00A884",
+      calleeId: BOB_UID,
+      calleeName: "Bob",
+      calleeColorHex: "#128C7E",
+      memberUids: [ALICE_UID, BOB_UID],
+      callType: "video",
+      status: "ringing",
+      callerMuted: false,
+      calleeMuted: false,
+      callerVideoOn: true,
+      calleeVideoOn: true,
+      durationSeconds: 0,
+      mediaMode: "webrtc",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Reading non-existent relay frame returns null cleanly
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_rtc").collection("frames").doc("callee").get()
+  );
+
+  // Caller writes offer SDP; callee writes answer SDP
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_rtc").update({
+      offerSdp: "v=0\r\no=- 123 2 IN IP4 127.0.0.1\r\n",
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_rtc").update({
+      status: "connected",
+      answerSdp: "v=0\r\no=- 456 2 IN IP4 127.0.0.1\r\n",
+      updatedAt: new Date(Date.now() - 1800),
+    })
+  );
+
+  // ICE candidates: member can create/list; non-member denied
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_rtc").collection("candidates").doc("cand_1").set({
+      senderId: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      role: "caller",
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      candidate: "candidate:1 1 UDP 2122252543 192.168.1.2 50000 typ host",
+      createdAt: new Date(Date.now() - 1500),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_rtc").collection("candidates")
+      .where("memberUids", "array-contains", BOB_UID).get()
+  );
+  await assertFails(
+    charlieDb.collection("calls").doc("call_rtc").collection("candidates").doc("cand_1").get()
+  );
+
+  // Relay fallback switch + video frame overwrite + audio chunk ring buffer
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_rtc").update({
+      mediaMode: "relay",
+      updatedAt: new Date(Date.now() - 1200),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_rtc").collection("frames").doc("caller").set({
+      senderId: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      role: "caller",
+      frameBase64: "dGVzdGZyYW1l",
+      seq: 1,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_rtc").collection("frames").doc("caller").set({
+      senderId: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      role: "caller",
+      frameBase64: "dGVzdGZyYW1lMg==",
+      seq: 2,
+      updatedAt: new Date(Date.now() - 900),
+    })
+  );
+  // Bob cannot overwrite Alice's caller frame
+  await assertFails(
+    bobDb.collection("calls").doc("call_rtc").collection("frames").doc("caller").set({
+      senderId: BOB_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      role: "caller",
+      frameBase64: "aGlqYWNr",
+      seq: 3,
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_rtc").collection("audioChunks").doc("callee_0").set({
+      senderId: BOB_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      role: "callee",
+      audioBase64: "dGVzdGF1ZGlv",
+      sampleRate: 8000,
+      seq: 1,
+      updatedAt: new Date(Date.now() - 700),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_rtc").collection("audioChunks")
+      .where("memberUids", "array-contains", ALICE_UID).get()
+  );
+  await assertFails(
+    charlieDb.collection("calls").doc("call_rtc").collection("audioChunks").doc("callee_0").get()
+  );
+
+  // End call -> further media writes denied
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_rtc").update({
+      status: "ended",
+      durationSeconds: 10,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("calls").doc("call_rtc").collection("frames").doc("caller").set({
+      senderId: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      role: "caller",
+      frameBase64: "YWZ0ZXJlbmQ=",
+      seq: 4,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+
+test("Alaap modern features: photoBase64, lastSeenAt, typing/disappearing, voice/poll messages, and video mediaChunks", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = new Date(Date.now() - 3000);
+
+  // Profile and handle with custom photoBase64 & lastSeenAt
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      handle: "alice_alaap",
+      about: "আলাপ ব্যবহার করছি",
+      avatarColorHex: "#4F46E5",
+      photoBase64: "cGhvdG9fZGF0YQ==",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("handles").doc("alice_alaap").set({
+      userId: ALICE_UID,
+      handle: "alice_alaap",
+      displayName: "Alice",
+      about: "আলাপ ব্যবহার করছি",
+      avatarColorHex: "#4F46E5",
+      photoBase64: "cGhvdG9fZGF0YQ==",
+      lastSeenAt: now,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("handles").doc("alice_alaap").update({
+      lastSeenAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Chat with typing & disappearingHours updates
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_alaap").set({
+      chatType: "direct",
+      title: "Bob",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      lastMessageText: "",
+      lastMessageSenderId: "",
+      lastMessageSenderName: "",
+      lastMessageType: "text",
+      pinnedByUids: [],
+      disappearingHours: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_alaap").update({
+      typingUid: BOB_UID,
+      typingName: "Bob",
+      typingAt: new Date(Date.now() - 400),
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_alaap").update({
+      disappearingHours: 24,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Voice message
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_alaap").collection("messages").doc("voice_1").set({
+      chatId: "chat_alaap",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "🎤 ভয়েস মেসেজ",
+      messageType: "voice",
+      mediaBase64: "dm9pY2VfYnl0ZXM=",
+      mediaMimeType: "audio/mp4",
+      mediaDurationMs: 4200,
+      starredByUids: [],
+      readByUids: [ALICE_UID],
+      edited: false,
+      deleted: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Poll message & member vote
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_alaap").collection("messages").doc("poll_1").set({
+      chatId: "chat_alaap",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "আজ কোথায় দেখা করব?",
+      messageType: "poll",
+      pollOptions: ["টিএসসি", "ধানমন্ডি লেক", "হাতিরঝিল"],
+      pollVotes: { [ALICE_UID]: 0 },
+      starredByUids: [],
+      readByUids: [ALICE_UID],
+      edited: false,
+      deleted: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_alaap").collection("messages").doc("poll_1").update({
+      pollVotes: { [ALICE_UID]: 0, [BOB_UID]: 1 },
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Chunked video upload & member read / non-member denial / immutable update denial
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_alaap").collection("messages").doc("vid_chunked").set({
+      chatId: "chat_alaap",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "🎥 ভিডিও",
+      messageType: "video",
+      thumbBase64: "dGh1bWI=",
+      mediaMimeType: "video/mp4",
+      mediaDurationMs: 9500,
+      videoChunkCount: 2,
+      starredByUids: [],
+      readByUids: [ALICE_UID],
+      edited: false,
+      deleted: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_alaap").collection("messages").doc("vid_chunked")
+      .collection("mediaChunks").doc("0").set({
+        senderId: ALICE_UID,
+        memberUids: [ALICE_UID, BOB_UID],
+        chunkIndex: 0,
+        dataBase64: "Y2h1bmtfMA==",
+        createdAt: now,
+      })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_alaap").collection("messages").doc("vid_chunked")
+      .collection("mediaChunks").doc("0").get()
+  );
+  await assertFails(
+    charlieDb.collection("chats").doc("chat_alaap").collection("messages").doc("vid_chunked")
+      .collection("mediaChunks").doc("0").get()
+  );
+  await assertFails(
+    aliceDb.collection("chats").doc("chat_alaap").collection("messages").doc("vid_chunked")
+      .collection("mediaChunks").doc("0").update({ dataBase64: "bW9kaWZpZWQ=" })
+  );
+});
+

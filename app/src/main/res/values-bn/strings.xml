@@ -1,0 +1,388 @@
+<resources>
+    <string name="app_name">PipChat</string>
+    <string name="brand_title_bn">PipChat</string>
+
+    <!-- Auth Screen -->
+    <string name="auth_welcome_title">PipChat-এ স্বাগতম</string>
+    <string name="auth_welcome_subtitle">প্রিয়জন ও বন্ধুদের সাথে ফুল এইচডি ভিডিও কল, ভয়েস ও রিয়েল-টাইম মেসেজিং</string>
+    <string name="auth_privacy_note">আপনার চ্যাট ও পরিচিতি আপনার গুগল অ্যাকাউন্টে সুরক্ষিত থাকে</string>
+    <string name="auth_google_sign_in_button">গুগল দিয়ে সাইন ইন করুন</string>
+    <string name="auth_signing_in">সাইন ইন হচ্ছে...</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_chats">চ্যাট</string>
+    <string name="nav_updates">আপডেট</string>
+    <string name="nav_calls">কল</string>
+    <string name="nav_contacts">পরিচিতি</string>
+
+    <!-- Top App Bar & Actions -->
+    <string name="action_search">খুঁজুন</string>
+    <string name="action_new_chat">নতুন চ্যাট</string>
+    <string name="action_new_group">নতুন গ্রুপ</string>
+    <string name="action_profile">প্রোফাইল ও সেটিংস</string>
+    <string name="action_starred_messages">তারকাচিহ্নিত মেসেজ</string>
+    <string name="action_sign_out">সাইন আউট</string>
+    <string name="action_back">ফিরে যান</string>
+    <string name="action_more_options">আরও অপশন</string>
+
+    <!-- Chat List -->
+    <string name="search_chats_hint">চ্যাট বা নাম খুঁজুন...</string>
+    <string name="search_messages_hint">চ্যাটে মেসেজ খুঁজুন...</string>
+    <string name="filter_all">সব</string>
+    <string name="filter_pinned">পিন করা</string>
+    <string name="filter_groups">গ্রুপ</string>
+    <string name="empty_chats_title">এখনও কোনো কথোপকথন নেই</string>
+    <string name="empty_chats_subtitle">নতুন চ্যাট শুরু করতে নিচের বোতামে ট্যাপ করুন বা আপনার হ্যান্ডেল বন্ধুদের দিন</string>
+    <string name="chat_self_title">নিজের নোটস (আপনি)</string>
+    <string name="chat_self_welcome">স্বাগতম! PipChat-এ আপনার গুরুত্বপূর্ণ নোট, ছবি, ভয়েস বা রিমাইন্ডার সংরক্ষণ করুন।</string>
+    <string name="chat_no_messages_yet">কথোপকথন শুরু করুন</string>
+    <string name="chat_pinned_label">পিন করা হয়েছে</string>
+    <string name="chat_unpinned_label">পিন সরানো হয়েছে</string>
+    <string name="chat_pin_action">পিন করুন</string>
+    <string name="chat_unpin_action">আনপিন করুন</string>
+    <string name="chat_delete_action">চ্যাট মুছুন</string>
+
+    <!-- Conversation Screen -->
+    <string name="chat_type_message_hint">মেসেজ লিখুন...</string>
+    <string name="chat_send_cd">মেসেজ পাঠান</string>
+    <string name="chat_emoji_cd">ইমোজি</string>
+    <string name="chat_replying_to">উত্তর দিচ্ছেন:</string>
+    <string name="chat_cancel_reply_cd">উত্তর বাতিল করুন</string>
+    <string name="chat_edited_badge">সম্পাদিত</string>
+    <string name="chat_deleted_placeholder">এই মেসেজটি মুছে ফেলা হয়েছে</string>
+    <string name="chat_direct_subtitle">PipChat • রিয়েল-টাইম চ্যাট</string>
+    <string name="chat_online_status">Active now</string>
+    <string name="profile_active_now">সক্রিয় আছেন (অনলাইন)</string>
+    <string name="chat_typing_status">%1$s টাইপ করছেন...</string>
+    <string name="chat_self_subtitle">ব্যক্তিগত নোট ও সংরক্ষণ</string>
+    <string name="chat_group_members_count">%1$d জন সদস্য</string>
+    <string name="msg_action_reply">উত্তর দিন</string>
+    <string name="msg_action_forward">ফরোয়ার্ড করুন</string>
+    <string name="msg_action_copy">কপি করুন</string>
+    <string name="msg_action_star">তারকা দিন</string>
+    <string name="msg_action_unstar">তারকা সরান</string>
+    <string name="msg_action_edit">সম্পাদনা করুন</string>
+    <string name="msg_action_delete">মুছে ফেলুন</string>
+    <string name="msg_copied_toast">মেসেজ কপি করা হয়েছে</string>
+    <string name="msg_forwarded_toast">মেসেজ ফরোয়ার্ড করা হয়েছে</string>
+    <string name="edit_message_title">মেসেজ সম্পাদনা</string>
+    <string name="save_button">সংরক্ষণ</string>
+    <string name="cancel_button">বাতিল</string>
+
+    <!-- Voice Messages -->
+    <string name="voice_record_cd">ভয়েস মেসেজ রেকর্ড করুন</string>
+    <string name="voice_recording_label">রেকর্ড হচ্ছে...</string>
+    <string name="voice_cancel_cd">রেকর্ডিং বাতিল</string>
+    <string name="voice_send_cd">ভয়েস পাঠান</string>
+    <string name="voice_play_cd">ভয়েস প্লে করুন</string>
+    <string name="voice_pause_cd">পজ করুন</string>
+    <string name="voice_message_label">🎤 ভয়েস মেসেজ</string>
+    <string name="voice_permission_needed">ভয়েস মেসেজ রেকর্ড করতে মাইক্রোফোনের অনুমতি প্রয়োজন</string>
+    <string name="voice_too_short">রেকর্ডিং খুব ছোট, আবার চেষ্টা করুন</string>
+
+    <!-- Polls & Disappearing & Forward -->
+    <string name="attach_create_poll">পোল তৈরি করুন</string>
+    <string name="poll_dialog_title">নতুন পোল তৈরি করুন</string>
+    <string name="poll_question_label">প্রশ্ন লিখুন</string>
+    <string name="poll_option_label">অপশন %1$d</string>
+    <string name="poll_create_button">পোল পাঠান</string>
+    <string name="poll_total_votes">%1$dটি ভোট</string>
+    <string name="poll_message_label">📊 পোল</string>
+    <string name="forward_title">কোন চ্যাটে ফরোয়ার্ড করবেন?</string>
+    <string name="disappearing_menu_title">অদৃশ্য মেসেজ</string>
+    <string name="disappearing_off">বন্ধ</string>
+    <string name="disappearing_24h">২৪ ঘণ্টা</string>
+    <string name="disappearing_7d">৭ দিন</string>
+    <string name="disappearing_badge">অদৃশ্য: %1$s</string>
+    <string name="search_no_matches">কোনো মেসেজ পাওয়া যায়নি</string>
+
+    <!-- New Chat & Group Creation -->
+    <string name="new_chat_title">নতুন চ্যাট শুরু করুন</string>
+    <string name="enter_handle_label">বন্ধুর ইউজার হ্যান্ডেল লিখুন</string>
+    <string name="enter_handle_placeholder">যেমন: rahim_a1b2</string>
+    <string name="find_and_chat_button">খুঁজে চ্যাট শুরু করুন</string>
+    <string name="your_handle_label">আপনার হ্যান্ডেল:</string>
+    <string name="copy_handle_cd">হ্যান্ডেল কপি করুন</string>
+    <string name="handle_copied_toast">আপনার হ্যান্ডেল কপি করা হয়েছে</string>
+    <string name="handle_not_found_error">এই হ্যান্ডেলে কোনো ব্যবহারকারী পাওয়া যায়নি</string>
+    <string name="create_group_title">নতুন গ্রুপ তৈরি করুন</string>
+    <string name="group_name_label">গ্রুপের নাম</string>
+    <string name="group_name_placeholder">যেমন: বন্ধু মহল</string>
+    <string name="select_members_label">পরিচিতি থেকে সদস্য নির্বাচন করুন</string>
+    <string name="create_group_button">গ্রুপ তৈরি করুন</string>
+
+    <!-- Updates / Status -->
+    <string name="status_section_my_status">আমার স্ট্যাটাস</string>
+    <string name="status_tap_to_add">নতুন স্ট্যাটাস আপডেট যোগ করুন</string>
+    <string name="status_recent_updates">সাম্প্রতিক আপডেট</string>
+    <string name="status_empty">এখনও কোনো স্ট্যাটাস আপডেট নেই</string>
+    <string name="status_create_title">স্ট্যাটাস লিখুন</string>
+    <string name="status_input_hint">আপনার মনের কথা লিখুন...</string>
+    <string name="status_post_button">পোস্ট করুন</string>
+    <string name="status_views_count">%1$d জন দেখেছেন</string>
+
+    <!-- Contacts -->
+    <string name="contacts_title">পরিচিতি</string>
+    <string name="contacts_add_button">পরিচিতি যোগ করুন</string>
+    <string name="contacts_empty_title">কোনো পরিচিতি সংরক্ষিত নেই</string>
+    <string name="contacts_empty_subtitle">বন্ধুর হ্যান্ডেল দিয়ে পরিচিতিতে যোগ করুন এবং সহজেই মেসেজ পাঠান</string>
+    <string name="contacts_favorite_cd">প্রিয় হিসেবে চিহ্নিত</string>
+    <string name="contacts_remove_cd">পরিচিতি মুছুন</string>
+
+    <!-- Profile & Starred -->
+    <string name="profile_title">প্রোফাইল ও সেটিংস</string>
+    <string name="profile_photo_gallery">ছবি নির্বাচন</string>
+    <string name="profile_photo_camera">ছবি তুলুন</string>
+    <string name="profile_photo_remove">ছবি সরান</string>
+    <string name="profile_avatar_color_label">অ্যাভাটার রঙ</string>
+    <string name="profile_bio_presets_label">দ্রুত বায়ো নির্বাচন</string>
+    <string name="profile_theme_section">অ্যাপ থিম</string>
+    <string name="profile_accent_section">চ্যাট রঙ ও বাবল স্টাইল</string>
+    <string name="profile_name_label">নাম</string>
+    <string name="profile_about_label">স্ট্যাটাস / বায়ো</string>
+    <string name="profile_handle_label">আপনার ইউনিক হ্যান্ডেল</string>
+    <string name="profile_email_label">ইমেইল (শুধু আপনার জন্য)</string>
+    <string name="profile_save_button">প্রোফাইল আপডেট করুন</string>
+    <string name="profile_updated_toast">প্রোফাইল আপডেট হয়েছে</string>
+    <string name="starred_title">তারকাচিহ্নিত মেসেজ</string>
+    <string name="starred_empty">কোনো তারকাচিহ্নিত মেসেজ নেই</string>
+
+    <!-- Common States -->
+    <string name="retry_button">আবার চেষ্টা করুন</string>
+    <string name="loading_label">লোড হচ্ছে...</string>
+    <string name="error_generic">কিছু একটা সমস্যা হয়েছে, আবার চেষ্টা করুন</string>
+
+    <!-- Media Attachments & Viewer -->
+    <string name="chat_attach_media_cd">ছবি, ভিডিও বা পোল পাঠান</string>
+    <string name="media_preview_title">পাঠানোর আগে দেখুন</string>
+    <string name="media_caption_hint">ক্যাপশন লিখুন (ঐচ্ছিক)...</string>
+    <string name="media_send_button">পাঠান</string>
+    <string name="media_photo_label">ছবি</string>
+    <string name="media_video_label">ভিডিও</string>
+    <string name="media_preparing_label">মিডিয়া প্রস্তুত হচ্ছে...</string>
+    <string name="media_uploading_video">ভিডিও আপলোড হচ্ছে... %1$d%%</string>
+    <string name="media_downloading_video">ভিডিও ডাউনলোড হচ্ছে... %1$d%%</string>
+    <string name="media_hd_chunked_note">এইচডি ভিডিও ক্লাউডে পাঠানো হবে</string>
+    <string name="media_video_too_large">ভিডিওটি খুব বড় (সর্বোচ্চ ৪.৫ এমবি পাঠান)</string>
+    <string name="media_video_unavailable">এই ডিভাইসে পূর্ণ ভিডিও ফাইলটি পাওয়া যায়নি</string>
+    <string name="media_download_cd">ডাউনলোড করুন</string>
+    <string name="media_download_audio_action">অডিও ডাউনলোড করুন</string>
+    <string name="media_download_video_action">ভিডিও ডাউনলোড করুন</string>
+    <string name="media_downloading_label">ডাউনলোড হচ্ছে...</string>
+    <string name="media_saved_audio_toast">অডিও ফাইল ডিভাইসে ডাউনলোড হয়েছে</string>
+    <string name="media_saved_video_toast">ভিডিও ফাইল গ্যালারিতে ডাউনলোড হয়েছে</string>
+    <string name="media_download_failed_toast">ডাউনলোড করা যায়নি, আবার চেষ্টা করুন</string>
+
+    <!-- Audio & Video Calling -->
+    <string name="call_audio_title">Audio Call</string>
+    <string name="call_video_title">Video Call</string>
+    <string name="call_audio_cd">Audio Call</string>
+    <string name="call_video_cd">Video Call</string>
+    <string name="call_incoming_audio">Incoming Audio Call...</string>
+    <string name="call_incoming_video">Incoming Video Call...</string>
+    <string name="call_status_ringing">Ringing...</string>
+    <string name="call_status_connected">Connected</string>
+    <string name="call_status_ended">Call ended</string>
+    <string name="call_status_declined">Call declined</string>
+    <string name="call_status_missed">Missed Call</string>
+    <string name="call_accept_button">Accept</string>
+    <string name="call_decline_button">Decline</string>
+    <string name="call_end_cd">End call</string>
+    <string name="call_mute_cd">Mute/unmute mic</string>
+    <string name="call_speaker_cd">Speaker on/off</string>
+    <string name="call_video_toggle_cd">Camera on/off</string>
+    <string name="call_camera_switch_cd">Switch camera</string>
+    <string name="call_permission_rationale">অডিও ও ভিডিও কলের জন্য ক্যামেরা এবং মাইক্রোফোনের অনুমতি প্রয়োজন</string>
+    <string name="call_grant_permission">অনুমতি দিন</string>
+    <string name="call_mic_active">মাইক সক্রিয়</string>
+    <string name="call_mic_muted">মাইক মিউট করা</string>
+    <string name="call_peer_muted">অপর প্রান্ত মিউট আছেন</string>
+    <string name="calls_empty_title">কোনো কল ইতিহাস নেই</string>
+    <string name="calls_empty_subtitle">যে কোনো চ্যাটের ওপরের অডিও বা ভিডিও আইকনে ট্যাপ করে কল শুরু করুন</string>
+    <string name="call_outgoing_label">Outgoing</string>
+    <string name="call_incoming_label">Incoming</string>
+    <string name="attach_sheet_title">শেয়ার করুন</string>
+    <string name="attach_gallery_photo">গ্যালারি থেকে ছবি</string>
+    <string name="attach_gallery_video">গ্যালারি থেকে ভিডিও</string>
+    <string name="attach_camera_photo">ক্যামেরায় ছবি তুলুন</string>
+    <string name="attach_camera_video">ক্যামেরায় ভিডিও করুন</string>
+    <string name="camera_permission_needed">ছবি বা ভিডিও তোলার জন্য ক্যামেরার অনুমতি প্রয়োজন</string>
+    <string name="call_connecting_media">সংযোগ স্থাপন হচ্ছে...</string>
+    <string name="call_peer_camera_off">অপর প্রান্তের ক্যামেরা বন্ধ</string>
+    <string name="call_relay_mode_badge">রিলে মোড • লাইভ অডিও/ভিডিও</string>
+    <string name="call_direct_mode_badge">সরাসরি সংযুক্ত</string>
+    <string name="call_full_hd_badge">FULL HD</string>
+    <string name="call_waiting_remote_video">অপর প্রান্তের ভিডিওর জন্য অপেক্ষা করা হচ্ছে...</string>
+    <string name="call_self_preview_cd">আপনার ক্যামেরা প্রিভিউ</string>
+    <string name="call_remote_video_cd">অপর প্রান্তের ভিডিও</string>
+    <string name="call_self_test_note">নিজের সাথে টেস্ট কল (শুধু লোকাল প্রিভিউ)</string>
+
+    <!-- Settings -->
+    <string name="action_settings">সেটিংস</string>
+    <string name="settings_title">সেটিংস</string>
+    <string name="settings_section_account">অ্যাকাউন্ট</string>
+    <string name="settings_section_appearance">ভাষা ও ডিজাইন</string>
+    <string name="settings_section_notifications">নোটিফিকেশন ও কল অ্যালার্ট</string>
+    <string name="settings_section_privacy">প্রাইভেসি</string>
+    <string name="settings_section_chats">চ্যাট</string>
+    <string name="settings_section_calls">কল ও ভিডিও কোয়ালিটি</string>
+    <string name="settings_section_translation">লাইভ ভয়েস ট্রান্সলেট</string>
+    <string name="settings_section_storage">স্টোরেজ ও ডাটা</string>
+    <string name="settings_section_about">অ্যাপ সম্পর্কে</string>
+
+    <string name="settings_profile_subtitle">নাম, বায়ো, ছবি ও হ্যান্ডেল পরিবর্তন করুন</string>
+    <string name="settings_language">অ্যাপের ভাষা</string>
+    <string name="settings_language_desc">সকল লেখা আপনার পছন্দের ভাষায় দেখান</string>
+    <string name="settings_theme">অ্যাপ থিম</string>
+    <string name="settings_theme_system">সিস্টেম</string>
+    <string name="settings_theme_light">লাইট</string>
+    <string name="settings_theme_dark">ডার্ক</string>
+    <string name="settings_accent">চ্যাট রঙ</string>
+    <string name="settings_font_size">ফন্টের আকার</string>
+    <string name="settings_font_small">ছোট</string>
+    <string name="settings_font_normal">স্বাভাবিক</string>
+    <string name="settings_font_large">বড়</string>
+
+    <string name="settings_msg_notifications">মেসেজ নোটিফিকেশন</string>
+    <string name="settings_msg_notifications_desc">নতুন মেসেজ এলে নোটিফিকেশন দেখান</string>
+    <string name="settings_call_notifications">কল অ্যালার্ট</string>
+    <string name="settings_call_notifications_desc">অডিও ও ভিডিও কলের ইনকামিং অ্যালার্ট দেখান</string>
+    <string name="settings_vibration">ভাইব্রেশন</string>
+    <string name="settings_bg_service">ব্যাকগ্রাউন্ড নোটিফিকেশন চালু রাখুন</string>
+    <string name="settings_bg_service_desc">অ্যাপ বন্ধ রাখলেও কল ও মেসেজের অ্যালার্ট আনুন</string>
+    <string name="settings_notification_perm">নোটিফিকেশন অনুমতি</string>
+    <string name="settings_notification_perm_granted">অনুমতি দেওয়া আছে</string>
+    <string name="settings_notification_perm_needed">ট্যাপ করে অনুমতি দিন</string>
+    <string name="settings_test_notification">টেস্ট নোটিফিকেশন পাঠান</string>
+    <string name="settings_test_notification_sent">টেস্ট নোটিফিকেশন পাঠানো হয়েছে</string>
+
+    <string name="settings_online_status">অনলাইন স্ট্যাটাস দেখান</string>
+    <string name="settings_online_status_desc">অন্যরা আপনাকে সবুজ বাতিতে অনলাইন দেখবে</string>
+    <string name="settings_read_receipts">রিড রিসিট (ব্লু টিক)</string>
+    <string name="settings_read_receipts_desc">মেসেজ পড়া হলে অন্যজনকে জানান</string>
+    <string name="settings_typing_indicator">টাইপিং ইন্ডিকেটর</string>
+    <string name="settings_typing_indicator_desc">লিখার সময় টাইপিং স্ট্যাটাস দেখান</string>
+
+    <string name="settings_enter_to_send">এন্টার চাপলে মেসেজ পাঠান</string>
+    <string name="settings_auto_download">মিডিয়া অটো ডাউনলোড</string>
+    <string name="settings_auto_download_desc">ছবি, ভয়েস ও ভিডিও স্বয়ংক্রিয়ভাবে প্রস্তুত করুন</string>
+
+    <string name="settings_video_resolution">ভিডিও কল রেজুলেশন</string>
+    <string name="settings_video_resolution_desc">ভিডিও কলে কোন কোয়ালিটি ব্যবহার হবে তা বাছাই করুন</string>
+    <string name="settings_res_auto">Auto</string>
+    <string name="settings_res_1080p">1080p Full HD</string>
+    <string name="settings_res_360p">360p Data Saver</string>
+
+    <string name="settings_live_translate">অডিও কলে লাইভ ট্রান্সলেট</string>
+    <string name="settings_live_translate_desc">আপনি বাংলায় বললে অপর প্রান্ত ইংরেজি/পছন্দের ভাষায় শুনবে</string>
+    <string name="settings_speak_language">আমি যে ভাষায় কথা বলব</string>
+    <string name="settings_hear_language">অপর প্রান্ত যে ভাষায় শুনবে</string>
+
+    <string name="settings_cache_size">অ্যাপ ক্যাশ: %1$s</string>
+    <string name="settings_clear_cache">ক্যাশ পরিষ্কার করুন</string>
+    <string name="settings_cache_cleared">ক্যাশ পরিষ্কার করা হয়েছে</string>
+    <string name="settings_app_version">PipChat ভার্সন 1.0</string>
+    <string name="settings_fcm_note">দ্রষ্টব্য: ফোন রিস্টার্ট বা অ্যাপ পুরোপুরি ফোর্স-ক্লোজ করার পর রিয়েল-টাইম সার্ভার পুশ পেতে ব্যাকগ্রাউন্ড সেবা চালু রাখুন।</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_messages">মেসেজ নোটিফিকেশন</string>
+    <string name="notif_channel_calls">কল অ্যালার্ট</string>
+    <string name="notif_channel_bg">ব্যাকগ্রাউন্ড সংযোগ</string>
+    <string name="notif_bg_title">PipChat চালু আছে</string>
+    <string name="notif_bg_body">নতুন কল ও মেসেজের জন্য অপেক্ষা করছে</string>
+    <string name="notif_test_title">PipChat নোটিফিকেশন</string>
+    <string name="notif_test_body">আপনার কল ও মেসেজ নোটিফিকেশন সঠিকভাবে কাজ করছে!</string>
+    <string name="notif_incoming_audio_call">Incoming Audio Call</string>
+    <string name="notif_incoming_video_call">Incoming Video Call</string>
+    <string name="notif_action_answer">গ্রহণ</string>
+    <string name="notif_action_decline">কেটে দিন</string>
+
+    <!-- Call Enhancements -->
+    <string name="call_resolution_cd">ভিডিও রেজুলেশন</string>
+    <string name="call_translate_cd">লাইভ ভয়েস ট্রান্সলেট</string>
+    <string name="call_translate_on">লাইভ ট্রান্সলেট চালু</string>
+    <string name="call_translate_off">লাইভ ট্রান্সলেট</string>
+    <string name="call_translate_listening">শুনছে (%1$s)...</string>
+    <string name="call_translate_translating">অনুবাদ হচ্ছে...</string>
+    <string name="call_translate_you_said">আপনি বললেন:</string>
+    <string name="call_translate_peer_hears">অপর প্রান্ত শুনবে:</string>
+    <string name="call_translate_received">অনূদিত কণ্ঠ:</string>
+    <string name="call_translate_hint">চালু করে কথা বলুন—অনুবাদ হয়ে অপর প্রান্তে শোনাবে</string>
+    <string name="call_translate_error">অনুবাদ করতে সমস্যা হয়েছে</string>
+    <string name="call_pip_resize_cd">প্রিভিউ ছোট/বড় করুন</string>
+    <string name="call_minimize_cd">কল মিনিমাইজ করুন</string>
+    <string name="call_add_person_cd">মানুষ যোগ করুন</string>
+    <string name="call_add_person_title">কলে নতুন মানুষ যোগ করুন</string>
+    <string name="call_add_person_empty">যোগ করার মতো কোনো পরিচিতি পাওয়া যায়নি</string>
+    <string name="call_added_toast">%1$s-কে কলে যোগ করা হয়েছে</string>
+    <string name="call_from_to">%1$s → %2$s</string>
+    <string name="call_translate_type_hint">লিখে পাঠান (অনুবাদ হয়ে শোনাবে)</string>
+    <string name="call_translate_send_cd">অনুবাদ করে পাঠান</string>
+    <string name="ai_chat_translate_title">AI অটো চ্যাট ট্রান্সলেট</string>
+    <string name="ai_chat_translate_desc">যেকোনো ভাষায় লিখে পাঠালে নির্বাচিত ভাষায় অনুবাদ হয়ে send হবে</string>
+    <string name="ai_chat_translate_off">AI Translate</string>
+    <string name="ai_chat_translate_auto_to">AI Auto → %1$s</string>
+    <string name="ai_chat_translate_pick_lang">মেসেজের ভাষা নির্বাচন করুন</string>
+    <string name="ai_chat_translate_sending">AI %1$s-এ অনুবাদ করে পাঠাচ্ছে...</string>
+    <string name="ai_chat_translate_message_action">AI দিয়ে অনুবাদ করুন</string>
+    <string name="ai_chat_translate_result_title">AI অনুবাদ (%1$s)</string>
+    <string name="ai_chat_translate_target_lang">চ্যাট অনুবাদের ভাষা</string>
+    <string name="ai_chat_translate_error">AI অনুবাদ করা যায়নি</string>
+    <string name="msg_play_voice_cd">AI দিয়ে মেসেজ পড়ুন</string>
+    <string name="msg_stop_voice_cd">পড়া বন্ধ করুন</string>
+    <string name="msg_seen_eye_cd">সিন করা হয়েছে</string>
+    <string name="wallpaper_menu_title">চ্যাট ব্যাকগ্রাউন্ড</string>
+    <string name="wallpaper_sheet_title">ব্যাকগ্রাউন্ড থিম ও ছবি</string>
+    <string name="wallpaper_scope_me">শুধু আমার ফোনে</string>
+    <string name="wallpaper_scope_both">২ জনের ফোনেই</string>
+    <string name="wallpaper_pick_photo">গ্যালারি থেকে ছবি দিন</string>
+    <string name="wallpaper_photo_choice_title">এই ছবিটি কোথায় দেখাবে?</string>
+    <string name="wallpaper_photo_choice_desc">চাইলে শুধু নিজের মোবাইলে রাখতে পারেন, অথবা দুজনের মোবাইলেই একসাথে সেট করতে পারেন।</string>
+    <string name="wallpaper_reset_default">ডিফল্টে ফিরিয়ে আনুন</string>
+    <string name="wallpaper_applied_me">ব্যাকগ্রাউন্ড শুধু আপনার ফোনে সেট হয়েছে</string>
+    <string name="wallpaper_applied_both">ব্যাকগ্রাউন্ড ২ জনের ফোনেই সেট হয়েছে</string>
+    <string name="secret_lock_exit_cd">লক করে বের হন</string>
+    <string name="secret_chat_subtitle">এন্ড-টু-এন্ড এনক্রিপ্টেড • স্বয়ংক্রিয় লক</string>
+    <string name="secret_lock_now_cd">এখনই লক করুন</string>
+    <string name="secret_more_options_cd">আরও অপশন</string>
+    <string name="secret_change_password">পাসওয়ার্ড পরিবর্তন করুন</string>
+    <string name="secret_reset_password">পাসওয়ার্ড রিসেট ও সেশন বাতিল</string>
+    <string name="secret_decrypting_media">এনক্রিপ্টেড ফাইল ডিক্রিপ্ট হচ্ছে…</string>
+    <string name="secret_empty_title">আপনার Secret Chat প্রস্তুত</string>
+    <string name="secret_empty_body">এখানে পাঠানো সব টেক্সট, ছবি, ভিডিও, ভয়েস ও ফাইল সম্পূর্ণ এনক্রিপ্টেড থাকে এবং বের হলেই লক হয়ে যায়।</string>
+    <string name="secret_composer_hint">এনক্রিপ্টেড মেসেজ লিখুন…</string>
+    <string name="secret_attach_title">এনক্রিপ্টেড ফাইল পাঠান</string>
+    <string name="secret_attach_image">ছবি (Image)</string>
+    <string name="secret_attach_video">ভিডিও (Video)</string>
+    <string name="secret_attach_file">ডকুমেন্ট বা ফাইল (File)</string>
+    <string name="secret_change_pw_hint">শুধু আপনার নিজের ৪ সংখ্যার পাসওয়ার্ড পরিবর্তন হবে। পুরোনো সেশন বাতিল হয়ে যাবে।</string>
+    <string name="secret_reset_pw_warning">নতুন পাসওয়ার্ড সেট করলে আপনার সব পুরোনো সেশন বাতিল হয়ে যাবে এবং নতুন পাসওয়ার্ড দিয়ে পুনরায় আনলক করতে হবে।</string>
+    <string name="secret_decrypt_failed">এই মেসেজটি ডিক্রিপ্ট করা যায়নি।</string>
+    <string name="secret_delete_title">মেসেজ মুছে ফেলবেন?</string>
+    <string name="secret_delete_confirm">এই এনক্রিপ্টেড মেসেজটি স্থায়ীভাবে মুছে যাবে।</string>
+    <string name="secret_delete_label">মুছুন</string>
+    <string name="secret_created_title">Secret Chat তৈরি হয়েছে</string>
+    <string name="secret_created_body">আপনার ৪ সংখ্যার পাসওয়ার্ড নিরাপদে সংরক্ষিত হয়েছে। এই চ্যাটটি সাধারণ চ্যাট লিস্ট থেকে সম্পূর্ণ লুকানো থাকবে।</string>
+    <string name="secret_joined_title">Secret Chat আনলক হয়েছে</string>
+    <string name="secret_joined_body">আপনার নিজস্ব পাসওয়ার্ড ভল্ট তৈরি হয়েছে। চাইলে Secret Chat-এর ভেতরে নিজের পাসওয়ার্ড পরিবর্তন করতে পারবেন।</string>
+    <string name="secret_unlock_ready_title">Secret Chat আনলক হয়েছে</string>
+    <string name="secret_unlock_ready_body">পাসওয়ার্ড যাচাই সফল হয়েছে। আপনি এখন গোপন চ্যাটটি ওপেন করতে পারেন।</string>
+    <string name="secret_open_button">Secret Chat ওপেন করুন</string>
+    <string name="secret_delete_all_title">সম্পূর্ণ Secret Chat মুছে ফেলবেন?</string>
+    <string name="secret_delete_all_body">এই কাজটি বাতিল করা যাবে না। সংশ্লিষ্ট Secret Chat-এর সব মেসেজ, ছবি, ভিডিও, ভয়েস ও ফাইল স্থায়ীভাবে মুছে যাবে এবং দুই ব্যবহারকারীর অ্যাক্সেস বন্ধ হয়ে যাবে।</string>
+    <string name="secret_delete_all_confirm_btn">স্থায়ীভাবে ডিলিট করুন</string>
+    <string name="about_secret_guide_title">Secret Chat ব্যবহারের নিয়ম ও কমান্ড</string>
+    <string name="about_secret_guide_subtitle">Password Setup, Unlock, Change ও Delete কমান্ড</string>
+    <string name="about_secret_intro">সাধারণ চ্যাটের ভেতর নিচের কমান্ডগুলো ঠিক যেভাবে দেখানো আছে সেভাবে লিখে Send করুন। কোনো কমান্ডই সাধারণ চ্যাটে মেসেজ হিসেবে প্রকাশ হবে না।</string>
+    <string name="about_cmd_setup_title">১. Password Setup (নতুন Secret Chat তৈরি)</string>
+    <string name="about_cmd_setup_desc">৪ সংখ্যার পাসওয়ার্ড প্রথম বন্ধনীতে লিখে বড় হাতের CONFIRM সহ Send করুন।</string>
+    <string name="about_cmd_unlock_title">২. Secret Chat Unlock (প্রবেশ করা)</string>
+    <string name="about_cmd_unlock_desc">সাধারণ চ্যাটে শুধু ৪ সংখ্যার পাসওয়ার্ড লিখে Send করলে যাচাইয়ের পর Secret Chat ওপেন করার অপশন আসবে।</string>
+    <string name="about_cmd_change_title">৩. Password Change (শুধু Owner)</string>
+    <string name="about_cmd_change_desc">প্রথম বন্ধনীতে পুরোনো পাসওয়ার্ড, মাঝে ঠিক Change এবং দ্বিতীয় বন্ধনীতে নতুন ৪ সংখ্যার পাসওয়ার্ড লিখুন। দুইজনের জন্যই নতুন পাসওয়ার্ড কার্যকর হবে ও পুরোনো পাসওয়ার্ড বাতিল হবে।</string>
+    <string name="about_cmd_delete_title">৪. Secret Chat Delete (শুধু Owner)</string>
+    <string name="about_cmd_delete_desc">৪ সংখ্যার পাসওয়ার্ড প্রথম বন্ধনীতে লিখে বড় হাতের DELETE সহ Send করুন। নিশ্চিতকরণের পর সব মেসেজ, ছবি, ভিডিও, ফাইল ও দুইজনের অ্যাক্সেস স্থায়ীভাবে মুছে যাবে।</string>
+    <string name="about_secret_security_title">গুরুত্বপূর্ণ নিরাপত্তা তথ্য</string>
+    <string name="about_secret_security_body">• সব মেসেজ ও ফাইল End-to-End Encrypted থাকে।\n• পাসওয়ার্ড কখনোই সরাসরি ডেটাবেজে সংরক্ষিত হয় না।\n• Delete ও Password Change শুধু অনুমোদিত Chat Owner করতে পারবেন।\n• বারবার ভুল পাসওয়ার্ড দিলে সাময়িকভাবে অ্যাক্সেস ব্লক হবে।\n• চ্যাট থেকে বের হলে বা ব্যাকগ্রাউন্ডে গেলে স্বয়ংক্রিয়ভাবে লক হয়ে যায়।</string>
+    <string name="about_secret_close_btn">বুঝেছি</string>
+</resources>

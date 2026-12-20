@@ -1,0 +1,195 @@
+package com.example.settings
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+
+enum class ChatWallpaperTheme(
+    val id: String,
+    val label: String,
+    val colors: List<Color>
+) {
+    DEFAULT(
+        id = "default",
+        label = "Default",
+        colors = listOf(Color(0xFFE7EFF7), Color(0xFFDCE8F4))
+    ),
+    OCEAN(
+        id = "ocean",
+        label = "Ocean",
+        colors = listOf(Color(0xFF0F2027), Color(0xFF203A43), Color(0xFF2C5364))
+    ),
+    AURORA(
+        id = "aurora",
+        label = "Aurora",
+        colors = listOf(Color(0xFF0B3B3C), Color(0xFF136F63), Color(0xFF1D4E89))
+    ),
+    SUNSET(
+        id = "sunset",
+        label = "Sunset",
+        colors = listOf(Color(0xFF3E1F47), Color(0xFF9E2A2B), Color(0xFFE09F3E))
+    ),
+    FOREST(
+        id = "forest",
+        label = "Forest",
+        colors = listOf(Color(0xFF132A13), Color(0xFF31572C), Color(0xFF4F772D))
+    ),
+    MIDNIGHT(
+        id = "midnight",
+        label = "Midnight",
+        colors = listOf(Color(0xFF090A0F), Color(0xFF1B2735), Color(0xFF27344D))
+    ),
+    ROSE(
+        id = "rose",
+        label = "Rose",
+        colors = listOf(Color(0xFF4A154B), Color(0xFF8E24AA), Color(0xFFE57399))
+    );
+
+    companion object {
+        fun fromId(id: String?): ChatWallpaperTheme =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: DEFAULT
+    }
+}
+
+data class LocalChatWallpaper(
+    val themeId: String = "",
+    val photoPath: String = ""
+)
+
+object ChatWallpaperStore {
+    private const val PREFS_NAME = "pipchat_local_wallpapers"
+    private const val KEY_THEME_PREFIX = "wp_theme_"
+    private const val MAX_SHARED_BASE64_CHARS = 240_000
+
+    private fun localFile(context: Context, chatId: String): File {
+        val safeId = chatId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        return File(context.filesDir, "chat_wp_$safeId.jpg")
+    }
+
+    fun getLocalWallpaper(context: Context, chatId: String): LocalChatWallpaper {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val themeId = prefs.getString(KEY_THEME_PREFIX + chatId, "").orEmpty()
+        val file = localFile(context, chatId)
+        val photoPath = if (file.exists() && file.length() > 0L) file.absolutePath else ""
+        return LocalChatWallpaper(themeId = themeId, photoPath = photoPath)
+    }
+
+    fun setLocalTheme(context: Context, chatId: String, themeId: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_THEME_PREFIX + chatId, themeId)
+            .apply()
+        // Picking a gradient theme clears the local photo override so the theme is visible immediately.
+        runCatching { localFile(context, chatId).delete() }
+    }
+
+    fun clearLocalWallpaper(context: Context, chatId: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_THEME_PREFIX + chatId)
+            .apply()
+        runCatching { localFile(context, chatId).delete() }
+    }
+
+    suspend fun saveLocalPhotoFromUri(
+        context: Context,
+        chatId: String,
+        uri: Uri
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val bitmap = decodeScaledBitmap(context, uri, maxDimension = 1280)
+                ?: error("Could not read selected image")
+            val dest = localFile(context, chatId)
+            FileOutputStream(dest).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            }
+            bitmap.recycle()
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_THEME_PREFIX + chatId)
+                .apply()
+            dest.absolutePath
+        }
+    }
+
+    suspend fun encodeSharedPhotoBase64(
+        context: Context,
+        uri: Uri
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val bitmap = decodeScaledBitmap(context, uri, maxDimension = 760)
+                ?: error("Could not read selected image")
+            try {
+                var quality = 68
+                var encoded = ""
+                while (quality >= 24) {
+                    val out = ByteArrayOutputStream()
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                    encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                    if (encoded.length <= MAX_SHARED_BASE64_CHARS) {
+                        break
+                    }
+                    quality -= 12
+                }
+                if (encoded.length > MAX_SHARED_BASE64_CHARS) {
+                    error("Image is too large to share as wallpaper")
+                }
+                encoded
+            } finally {
+                bitmap.recycle()
+            }
+        }
+    }
+
+    fun decodeBase64Bitmap(base64: String): Bitmap? {
+        if (base64.isBlank()) return null
+        return runCatching {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
+    }
+
+    fun loadLocalBitmap(path: String): Bitmap? {
+        if (path.isBlank()) return null
+        return runCatching {
+            BitmapFactory.decodeFile(path)
+        }.getOrNull()
+    }
+
+    private fun decodeScaledBitmap(context: Context, uri: Uri, maxDimension: Int): Bitmap? {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, boundsOpts)
+        }
+        val rawW = boundsOpts.outWidth
+        val rawH = boundsOpts.outHeight
+        if (rawW <= 0 || rawH <= 0) return null
+
+        var sampleSize = 1
+        while (rawW / sampleSize > maxDimension * 2 || rawH / sampleSize > maxDimension * 2) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val sampled = context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
+        } ?: return null
+
+        val maxSide = maxOf(sampled.width, sampled.height)
+        if (maxSide <= maxDimension) return sampled
+
+        val scale = maxDimension.toFloat() / maxSide.toFloat()
+        val targetW = (sampled.width * scale).toInt().coerceAtLeast(1)
+        val targetH = (sampled.height * scale).toInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(sampled, targetW, targetH, true)
+        if (scaled !== sampled) sampled.recycle()
+        return scaled
+    }
+}

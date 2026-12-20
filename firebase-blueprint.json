@@ -1,0 +1,598 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile storing authenticated user identity and PII.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated user UID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name."
+        },
+        "email": {
+          "type": "string",
+          "description": "User email address (private to owner)."
+        },
+        "handle": {
+          "type": "string",
+          "description": "Unique lowercase handle for friend discovery."
+        },
+        "about": {
+          "type": "string",
+          "description": "User status/about text."
+        },
+        "avatarColorHex": {
+          "type": "string",
+          "description": "Avatar accent color hex."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional profile photo URL."
+        },
+        "photoBase64": {
+          "type": "string",
+          "description": "Optional compressed custom profile photo Base64."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["userId", "displayName", "handle", "about", "createdAt", "updatedAt"]
+    },
+    "UserHandle": {
+      "title": "UserHandle",
+      "description": "Public handle lookup document (non-PII) allowing exact handle resolution.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner user UID."
+        },
+        "handle": {
+          "type": "string",
+          "description": "Unique handle matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name."
+        },
+        "about": {
+          "type": "string",
+          "description": "Public about status."
+        },
+        "avatarColorHex": {
+          "type": "string",
+          "description": "Avatar accent color hex."
+        },
+        "photoBase64": {
+          "type": "string",
+          "description": "Optional compressed custom profile photo Base64."
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp of last online activity."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["userId", "handle", "displayName", "about", "avatarColorHex", "createdAt", "updatedAt"]
+    },
+    "Contact": {
+      "title": "Contact",
+      "description": "A saved contact belonging to a specific user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner user UID."
+        },
+        "contactUid": {
+          "type": "string",
+          "description": "Contact user UID."
+        },
+        "contactHandle": {
+          "type": "string",
+          "description": "Contact handle."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Contact display name."
+        },
+        "about": {
+          "type": "string",
+          "description": "Contact about text."
+        },
+        "avatarColorHex": {
+          "type": "string",
+          "description": "Contact avatar color hex."
+        },
+        "favorite": {
+          "type": "boolean",
+          "description": "Whether the contact is starred/favorite."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of update."
+        }
+      },
+      "required": ["ownerId", "contactUid", "contactHandle", "displayName", "about", "avatarColorHex", "favorite", "createdAt", "updatedAt"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "A real-time direct, self, or group conversation.",
+      "type": "object",
+      "properties": {
+        "chatType": {
+          "type": "string",
+          "enum": ["direct", "group", "self"],
+          "description": "Type of chat conversation."
+        },
+        "title": {
+          "type": "string",
+          "description": "Conversation title (used for group and self chats)."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID of the user who created the chat."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list of participating user UIDs."
+        },
+        "peerAId": {
+          "type": "string",
+          "description": "First participant UID for direct chat display."
+        },
+        "peerAName": {
+          "type": "string",
+          "description": "First participant display name."
+        },
+        "peerAColor": {
+          "type": "string",
+          "description": "First participant avatar color hex."
+        },
+        "peerBId": {
+          "type": "string",
+          "description": "Second participant UID for direct chat display."
+        },
+        "peerBName": {
+          "type": "string",
+          "description": "Second participant display name."
+        },
+        "peerBColor": {
+          "type": "string",
+          "description": "Second participant avatar color hex."
+        },
+        "lastMessageText": {
+          "type": "string",
+          "description": "Preview text of the latest message."
+        },
+        "lastMessageSenderId": {
+          "type": "string",
+          "description": "UID of the sender of the latest message."
+        },
+        "lastMessageSenderName": {
+          "type": "string",
+          "description": "Name of the sender of the latest message."
+        },
+        "lastMessageType": {
+          "type": "string",
+          "enum": ["text", "system", "image", "video", "voice", "poll", "call"],
+          "description": "Type of the latest message."
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest message."
+        },
+        "typingUid": {
+          "type": "string",
+          "description": "Optional UID of the user currently typing."
+        },
+        "typingName": {
+          "type": "string",
+          "description": "Optional display name of the user currently typing."
+        },
+        "typingAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp of last typing heartbeat."
+        },
+        "disappearingHours": {
+          "type": "integer",
+          "description": "Optional disappearing messages retention window in hours (0 = off)."
+        },
+        "pinnedByUids": {
+          "type": "array",
+          "description": "Bounded list of member UIDs who pinned this chat."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of chat creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["chatType", "title", "createdBy", "memberUids", "lastMessageText", "lastMessageSenderId", "lastMessageSenderName", "lastMessageType", "pinnedByUids", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "A message inside a chat with denormalized memberUids for rule evaluation.",
+      "type": "object",
+      "properties": {
+        "chatId": {
+          "type": "string",
+          "description": "Parent chat document ID."
+        },
+        "senderId": {
+          "type": "string",
+          "description": "UID of the message sender."
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Display name of the message sender."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized member UIDs from parent chat."
+        },
+        "text": {
+          "type": "string",
+          "description": "Message body text or caption."
+        },
+        "messageType": {
+          "type": "string",
+          "enum": ["text", "system", "image", "video", "voice", "poll", "call"],
+          "description": "Message kind."
+        },
+        "mediaBase64": {
+          "type": "string",
+          "description": "Optional compressed Base64 payload for shared image, voice clip, or compact video clip."
+        },
+        "thumbBase64": {
+          "type": "string",
+          "description": "Optional Base64 JPEG thumbnail for video messages."
+        },
+        "mediaMimeType": {
+          "type": "string",
+          "description": "Optional MIME type of the media attachment."
+        },
+        "mediaDurationMs": {
+          "type": "integer",
+          "description": "Optional video or voice duration in milliseconds."
+        },
+        "videoChunkCount": {
+          "type": "integer",
+          "description": "Optional count of uploaded raw video chunks in mediaChunks subcollection."
+        },
+        "localMediaUri": {
+          "type": "string",
+          "description": "Optional local URI fallback for large video playback."
+        },
+        "replyToMessageId": {
+          "type": "string",
+          "description": "Optional quoted message ID."
+        },
+        "replyToSenderName": {
+          "type": "string",
+          "description": "Optional quoted sender name."
+        },
+        "replyToText": {
+          "type": "string",
+          "description": "Optional quoted message preview."
+        },
+        "reaction": {
+          "type": "string",
+          "description": "Optional emoji reaction."
+        },
+        "pollOptions": {
+          "type": "array",
+          "description": "Optional list of poll option strings (max 6)."
+        },
+        "pollVotes": {
+          "type": "object",
+          "description": "Optional map of userId -> chosen poll option index."
+        },
+        "starredByUids": {
+          "type": "array",
+          "description": "Bounded list of member UIDs who starred this message."
+        },
+        "readByUids": {
+          "type": "array",
+          "description": "Bounded list of member UIDs who read this message."
+        },
+        "edited": {
+          "type": "boolean",
+          "description": "Whether the message was edited."
+        },
+        "deleted": {
+          "type": "boolean",
+          "description": "Whether the message was soft-deleted."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of message creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["chatId", "senderId", "senderName", "memberUids", "text", "messageType", "starredByUids", "readByUids", "edited", "deleted", "createdAt", "updatedAt"]
+    },
+    "StatusUpdate": {
+      "title": "StatusUpdate",
+      "description": "A WhatsApp-style status update visible to scoped viewerUids.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "description": "UID of the status author."
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Display name of the author."
+        },
+        "authorAvatarColor": {
+          "type": "string",
+          "description": "Author avatar accent color hex."
+        },
+        "text": {
+          "type": "string",
+          "description": "Status message text."
+        },
+        "backgroundHex": {
+          "type": "string",
+          "description": "Background color hex for the status card."
+        },
+        "viewerUids": {
+          "type": "array",
+          "description": "Bounded list of UIDs allowed to view this status."
+        },
+        "viewedByUids": {
+          "type": "array",
+          "description": "Bounded list of UIDs who viewed this status."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["authorId", "authorName", "authorAvatarColor", "text", "backgroundHex", "viewerUids", "viewedByUids", "createdAt", "updatedAt"]
+    },
+    "CallSession": {
+      "title": "CallSession",
+      "description": "Real-time audio/video call signaling and call history record scoped to memberUids.",
+      "type": "object",
+      "properties": {
+        "chatId": {
+          "type": "string",
+          "description": "Associated chat ID."
+        },
+        "callerId": {
+          "type": "string",
+          "description": "UID of the caller."
+        },
+        "callerName": {
+          "type": "string",
+          "description": "Display name of the caller."
+        },
+        "callerColorHex": {
+          "type": "string",
+          "description": "Caller avatar color hex."
+        },
+        "calleeId": {
+          "type": "string",
+          "description": "UID of the callee."
+        },
+        "calleeName": {
+          "type": "string",
+          "description": "Display name of the callee."
+        },
+        "calleeColorHex": {
+          "type": "string",
+          "description": "Callee avatar color hex."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list of participating UIDs."
+        },
+        "callType": {
+          "type": "string",
+          "enum": ["audio", "video"],
+          "description": "Call media mode."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ringing", "connected", "ended", "declined", "missed"],
+          "description": "Current call state."
+        },
+        "callerMuted": {
+          "type": "boolean",
+          "description": "Whether caller microphone is muted."
+        },
+        "calleeMuted": {
+          "type": "boolean",
+          "description": "Whether callee microphone is muted."
+        },
+        "callerVideoOn": {
+          "type": "boolean",
+          "description": "Whether caller camera is enabled."
+        },
+        "calleeVideoOn": {
+          "type": "boolean",
+          "description": "Whether callee camera is enabled."
+        },
+        "durationSeconds": {
+          "type": "integer",
+          "description": "Call duration in seconds."
+        },
+        "offerSdp": {
+          "type": "string",
+          "description": "Optional WebRTC SDP offer written by caller."
+        },
+        "answerSdp": {
+          "type": "string",
+          "description": "Optional WebRTC SDP answer written by callee."
+        },
+        "mediaMode": {
+          "type": "string",
+          "enum": ["webrtc", "relay"],
+          "description": "Active call media transport mode."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of call initiation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last call state change."
+        }
+      },
+      "required": ["chatId", "callerId", "callerName", "callerColorHex", "calleeId", "calleeName", "calleeColorHex", "memberUids", "callType", "status", "callerMuted", "calleeMuted", "callerVideoOn", "calleeVideoOn", "durationSeconds", "createdAt", "updatedAt"]
+    },
+    "CallIceCandidate": {
+      "title": "CallIceCandidate",
+      "description": "WebRTC ICE candidate exchanged between call participants.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "description": "Sender UID." },
+        "memberUids": { "type": "array", "description": "Call member UIDs." },
+        "role": { "type": "string", "enum": ["caller", "callee"], "description": "Sender role." },
+        "sdpMid": { "type": "string", "description": "ICE SDP media ID." },
+        "sdpMLineIndex": { "type": "integer", "description": "ICE SDP media line index." },
+        "candidate": { "type": "string", "description": "ICE candidate string." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp." }
+      },
+      "required": ["senderId", "memberUids", "role", "sdpMid", "sdpMLineIndex", "candidate", "createdAt"]
+    },
+    "CallVideoFrame": {
+      "title": "CallVideoFrame",
+      "description": "Fallback relay compressed video frame overwritten per participant role.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "description": "Sender UID." },
+        "memberUids": { "type": "array", "description": "Call member UIDs." },
+        "role": { "type": "string", "enum": ["caller", "callee"], "description": "Sender role." },
+        "frameBase64": { "type": "string", "description": "JPEG frame Base64." },
+        "seq": { "type": "integer", "description": "Monotonic frame sequence number." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Frame update timestamp." }
+      },
+      "required": ["senderId", "memberUids", "role", "frameBase64", "seq", "updatedAt"]
+    },
+    "CallAudioChunk": {
+      "title": "CallAudioChunk",
+      "description": "Fallback relay G.711 mu-law audio chunk in a bounded ring buffer.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "description": "Sender UID." },
+        "memberUids": { "type": "array", "description": "Call member UIDs." },
+        "role": { "type": "string", "enum": ["caller", "callee"], "description": "Sender role." },
+        "audioBase64": { "type": "string", "description": "G.711 mu-law audio chunk Base64." },
+        "sampleRate": { "type": "integer", "description": "Sample rate in Hz." },
+        "seq": { "type": "integer", "description": "Monotonic chunk sequence number." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Chunk update timestamp." }
+      },
+      "required": ["senderId", "memberUids", "role", "audioBase64", "sampleRate", "seq", "updatedAt"]
+    },
+    "MediaChunk": {
+      "title": "MediaChunk",
+      "description": "Chunked raw video Base64 segment enabling full remote playback across devices.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "description": "Sender UID." },
+        "memberUids": { "type": "array", "description": "Denormalized chat member UIDs." },
+        "chunkIndex": { "type": "integer", "description": "Zero-based chunk index." },
+        "dataBase64": { "type": "string", "description": "Raw video segment encoded in Base64." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp." }
+      },
+      "required": ["senderId", "memberUids", "chunkIndex", "dataBase64", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-isolated private user profiles."
+    },
+    "/handles/{handleId}": {
+      "schema": { "$ref": "#/entities/UserHandle" },
+      "description": "Public non-PII handle registry for single-doc lookup."
+    },
+    "/users/{userId}/contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/Contact" },
+      "description": "Owner-isolated user contact list."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/Chat" },
+      "description": "Real-time direct, group, and self chats scoped to memberUids."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time messages inside a chat with denormalized memberUids."
+    },
+    "/chats/{chatId}/messages/{messageId}/mediaChunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/MediaChunk" },
+      "description": "Chunked raw video payloads enabling remote playback for multi-MB videos."
+    },
+    "/statuses/{statusId}": {
+      "schema": { "$ref": "#/entities/StatusUpdate" },
+      "description": "Status updates scoped to viewerUids."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallSession" },
+      "description": "Real-time audio/video call signaling and call history scoped to memberUids."
+    },
+    "/calls/{callId}/candidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/CallIceCandidate" },
+      "description": "WebRTC ICE candidates scoped to call memberUids."
+    },
+    "/calls/{callId}/frames/{frameId}": {
+      "schema": { "$ref": "#/entities/CallVideoFrame" },
+      "description": "Relay fallback video frames scoped to call memberUids."
+    },
+    "/calls/{callId}/audioChunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/CallAudioChunk" },
+      "description": "Relay fallback audio chunk ring buffer scoped to call memberUids."
+    }
+  }
+}

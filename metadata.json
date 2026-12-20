@@ -1,0 +1,6 @@
+{
+  "name": "PipChat",
+  "description": "Modern real-time messaging app with active status, voice notes, HD video calls, downloadable audio/video, polls, and custom profiles.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

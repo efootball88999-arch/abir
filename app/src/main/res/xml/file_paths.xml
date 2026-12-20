@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="camera_cache"
+        path="camera/" />
+    <files-path
+        name="sent_media"
+        path="sent_media/" />
+    <cache-path
+        name="secret_tmp"
+        path="secret_tmp/" />
+</paths>

@@ -1,0 +1,388 @@
+<resources>
+    <string name="app_name">PipChat</string>
+    <string name="brand_title_bn">PipChat</string>
+
+    <!-- Auth Screen -->
+    <string name="auth_welcome_title">Welcome to PipChat</string>
+    <string name="auth_welcome_subtitle">Full HD video calls, voice notes, live translation, and real-time messaging with friends</string>
+    <string name="auth_privacy_note">Your chats and contacts stay synced safely with your Google account</string>
+    <string name="auth_google_sign_in_button">Continue with Google</string>
+    <string name="auth_signing_in">Signing in...</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_chats">Chats</string>
+    <string name="nav_updates">Updates</string>
+    <string name="nav_calls">Calls</string>
+    <string name="nav_contacts">Contacts</string>
+
+    <!-- Top App Bar & Actions -->
+    <string name="action_search">Search</string>
+    <string name="action_new_chat">New chat</string>
+    <string name="action_new_group">New group</string>
+    <string name="action_profile">Profile &amp; customization</string>
+    <string name="action_starred_messages">Starred messages</string>
+    <string name="action_sign_out">Sign out</string>
+    <string name="action_back">Back</string>
+    <string name="action_more_options">More options</string>
+
+    <!-- Chat List -->
+    <string name="search_chats_hint">Search chats or names...</string>
+    <string name="search_messages_hint">Search messages in chat...</string>
+    <string name="filter_all">All</string>
+    <string name="filter_pinned">Pinned</string>
+    <string name="filter_groups">Groups</string>
+    <string name="empty_chats_title">No conversations yet</string>
+    <string name="empty_chats_subtitle">Tap below to start a chat or share your handle with friends</string>
+    <string name="chat_self_title">My Notes (You)</string>
+    <string name="chat_self_welcome">Welcome! Save important notes, photos, voice notes, or reminders in PipChat.</string>
+    <string name="chat_no_messages_yet">Start a conversation</string>
+    <string name="chat_pinned_label">Pinned</string>
+    <string name="chat_unpinned_label">Unpinned</string>
+    <string name="chat_pin_action">Pin</string>
+    <string name="chat_unpin_action">Unpin</string>
+    <string name="chat_delete_action">Delete chat</string>
+
+    <!-- Conversation Screen -->
+    <string name="chat_type_message_hint">Type a message...</string>
+    <string name="chat_send_cd">Send message</string>
+    <string name="chat_emoji_cd">Emoji</string>
+    <string name="chat_replying_to">Replying to:</string>
+    <string name="chat_cancel_reply_cd">Cancel reply</string>
+    <string name="chat_edited_badge">edited</string>
+    <string name="chat_deleted_placeholder">This message was deleted</string>
+    <string name="chat_direct_subtitle">PipChat • Real-time chat</string>
+    <string name="chat_online_status">Active now</string>
+    <string name="profile_active_now">Active now (Online)</string>
+    <string name="chat_typing_status">%1$s is typing...</string>
+    <string name="chat_self_subtitle">Personal notes &amp; saved items</string>
+    <string name="chat_group_members_count">%1$d members</string>
+    <string name="msg_action_reply">Reply</string>
+    <string name="msg_action_forward">Forward</string>
+    <string name="msg_action_copy">Copy</string>
+    <string name="msg_action_star">Star</string>
+    <string name="msg_action_unstar">Unstar</string>
+    <string name="msg_action_edit">Edit</string>
+    <string name="msg_action_delete">Delete</string>
+    <string name="msg_copied_toast">Message copied</string>
+    <string name="msg_forwarded_toast">Message forwarded</string>
+    <string name="edit_message_title">Edit message</string>
+    <string name="save_button">Save</string>
+    <string name="cancel_button">Cancel</string>
+
+    <!-- Voice Messages -->
+    <string name="voice_record_cd">Record voice message</string>
+    <string name="voice_recording_label">Recording...</string>
+    <string name="voice_cancel_cd">Cancel recording</string>
+    <string name="voice_send_cd">Send voice</string>
+    <string name="voice_play_cd">Play voice</string>
+    <string name="voice_pause_cd">Pause</string>
+    <string name="voice_message_label">🎤 Voice message</string>
+    <string name="voice_permission_needed">Microphone permission is required to record voice notes</string>
+    <string name="voice_too_short">Recording too short, please try again</string>
+
+    <!-- Polls & Disappearing & Forward -->
+    <string name="attach_create_poll">Create poll</string>
+    <string name="poll_dialog_title">Create a new poll</string>
+    <string name="poll_question_label">Question</string>
+    <string name="poll_option_label">Option %1$d</string>
+    <string name="poll_create_button">Send poll</string>
+    <string name="poll_total_votes">%1$d votes</string>
+    <string name="poll_message_label">📊 Poll</string>
+    <string name="forward_title">Forward to which chat?</string>
+    <string name="disappearing_menu_title">Disappearing messages</string>
+    <string name="disappearing_off">Off</string>
+    <string name="disappearing_24h">24 hours</string>
+    <string name="disappearing_7d">7 days</string>
+    <string name="disappearing_badge">Disappearing: %1$s</string>
+    <string name="search_no_matches">No matching messages found</string>
+
+    <!-- New Chat & Group Creation -->
+    <string name="new_chat_title">Start a new chat</string>
+    <string name="enter_handle_label">Enter friend\'s user handle</string>
+    <string name="enter_handle_placeholder">e.g. rahim_a1b2</string>
+    <string name="find_and_chat_button">Find &amp; start chat</string>
+    <string name="your_handle_label">Your handle:</string>
+    <string name="copy_handle_cd">Copy handle</string>
+    <string name="handle_copied_toast">Handle copied</string>
+    <string name="handle_not_found_error">No user found with this handle</string>
+    <string name="create_group_title">Create new group</string>
+    <string name="group_name_label">Group name</string>
+    <string name="group_name_placeholder">e.g. Friends Circle</string>
+    <string name="select_members_label">Select members from contacts</string>
+    <string name="create_group_button">Create group</string>
+
+    <!-- Updates / Status -->
+    <string name="status_section_my_status">My status</string>
+    <string name="status_tap_to_add">Add a new status update</string>
+    <string name="status_recent_updates">Recent updates</string>
+    <string name="status_empty">No status updates yet</string>
+    <string name="status_create_title">Post a status</string>
+    <string name="status_input_hint">What\'s on your mind?</string>
+    <string name="status_post_button">Post</string>
+    <string name="status_views_count">%1$d views</string>
+
+    <!-- Contacts -->
+    <string name="contacts_title">Contacts</string>
+    <string name="contacts_add_button">Add contact</string>
+    <string name="contacts_empty_title">No saved contacts</string>
+    <string name="contacts_empty_subtitle">Add friends by handle to start chatting easily</string>
+    <string name="contacts_favorite_cd">Favorite</string>
+    <string name="contacts_remove_cd">Remove contact</string>
+
+    <!-- Profile & Starred -->
+    <string name="profile_title">Profile</string>
+    <string name="profile_photo_gallery">Choose photo</string>
+    <string name="profile_photo_camera">Take photo</string>
+    <string name="profile_photo_remove">Remove photo</string>
+    <string name="profile_avatar_color_label">Avatar color</string>
+    <string name="profile_bio_presets_label">Quick bio</string>
+    <string name="profile_theme_section">App theme</string>
+    <string name="profile_accent_section">Chat color &amp; bubble style</string>
+    <string name="profile_name_label">Name</string>
+    <string name="profile_about_label">About / Bio</string>
+    <string name="profile_handle_label">Your unique handle</string>
+    <string name="profile_email_label">Email (private)</string>
+    <string name="profile_save_button">Save profile</string>
+    <string name="profile_updated_toast">Profile updated</string>
+    <string name="starred_title">Starred messages</string>
+    <string name="starred_empty">No starred messages yet</string>
+
+    <!-- Common States -->
+    <string name="retry_button">Try again</string>
+    <string name="loading_label">Loading...</string>
+    <string name="error_generic">Something went wrong, please try again</string>
+
+    <!-- Media Attachments & Viewer -->
+    <string name="chat_attach_media_cd">Share photo, video, or poll</string>
+    <string name="media_preview_title">Preview before sending</string>
+    <string name="media_caption_hint">Add a caption (optional)...</string>
+    <string name="media_send_button">Send</string>
+    <string name="media_photo_label">Photo</string>
+    <string name="media_video_label">Video</string>
+    <string name="media_preparing_label">Preparing media...</string>
+    <string name="media_uploading_video">Uploading video... %1$d%%</string>
+    <string name="media_downloading_video">Downloading video... %1$d%%</string>
+    <string name="media_hd_chunked_note">HD video will upload to cloud</string>
+    <string name="media_video_too_large">Video is too large (max 4.5 MB)</string>
+    <string name="media_video_unavailable">Full video file is unavailable on this device</string>
+    <string name="media_download_cd">Download</string>
+    <string name="media_download_audio_action">Download audio</string>
+    <string name="media_download_video_action">Download video</string>
+    <string name="media_downloading_label">Downloading...</string>
+    <string name="media_saved_audio_toast">Audio saved to device</string>
+    <string name="media_saved_video_toast">Video saved to gallery</string>
+    <string name="media_download_failed_toast">Download failed, try again</string>
+
+    <!-- Audio & Video Calling -->
+    <string name="call_audio_title">Audio Call</string>
+    <string name="call_video_title">Video Call</string>
+    <string name="call_audio_cd">Audio Call</string>
+    <string name="call_video_cd">Video Call</string>
+    <string name="call_incoming_audio">Incoming Audio Call...</string>
+    <string name="call_incoming_video">Incoming Video Call...</string>
+    <string name="call_status_ringing">Ringing...</string>
+    <string name="call_status_connected">Connected</string>
+    <string name="call_status_ended">Call ended</string>
+    <string name="call_status_declined">Call declined</string>
+    <string name="call_status_missed">Missed call</string>
+    <string name="call_accept_button">Accept</string>
+    <string name="call_decline_button">Decline</string>
+    <string name="call_end_cd">End call</string>
+    <string name="call_mute_cd">Mute/unmute mic</string>
+    <string name="call_speaker_cd">Speaker on/off</string>
+    <string name="call_video_toggle_cd">Camera on/off</string>
+    <string name="call_camera_switch_cd">Switch camera</string>
+    <string name="call_permission_rationale">Camera and microphone permissions are needed for audio and video calls</string>
+    <string name="call_grant_permission">Grant permission</string>
+    <string name="call_mic_active">Mic active</string>
+    <string name="call_mic_muted">Mic muted</string>
+    <string name="call_peer_muted">Other side is muted</string>
+    <string name="calls_empty_title">No call history</string>
+    <string name="calls_empty_subtitle">Tap the audio or video icon inside any chat to start a call</string>
+    <string name="call_outgoing_label">Outgoing</string>
+    <string name="call_incoming_label">Incoming</string>
+    <string name="attach_sheet_title">Share</string>
+    <string name="attach_gallery_photo">Photo from gallery</string>
+    <string name="attach_gallery_video">Video from gallery</string>
+    <string name="attach_camera_photo">Take photo</string>
+    <string name="attach_camera_video">Record video</string>
+    <string name="camera_permission_needed">Camera permission is needed to capture photo or video</string>
+    <string name="call_connecting_media">Connecting media...</string>
+    <string name="call_peer_camera_off">Camera is off</string>
+    <string name="call_relay_mode_badge">Relay mode • Live A/V</string>
+    <string name="call_direct_mode_badge">Directly connected</string>
+    <string name="call_full_hd_badge">FULL HD</string>
+    <string name="call_waiting_remote_video">Waiting for remote video...</string>
+    <string name="call_self_preview_cd">Your camera preview</string>
+    <string name="call_remote_video_cd">Remote video</string>
+    <string name="call_self_test_note">Self test call (local preview only)</string>
+
+    <!-- Settings -->
+    <string name="action_settings">Settings</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_section_account">Account</string>
+    <string name="settings_section_appearance">Language &amp; Appearance</string>
+    <string name="settings_section_notifications">Notifications &amp; Call Alerts</string>
+    <string name="settings_section_privacy">Privacy</string>
+    <string name="settings_section_chats">Chats</string>
+    <string name="settings_section_calls">Calls &amp; Video Quality</string>
+    <string name="settings_section_translation">Live Voice Translate</string>
+    <string name="settings_section_storage">Storage &amp; Data</string>
+    <string name="settings_section_about">About</string>
+
+    <string name="settings_profile_subtitle">Edit name, bio, photo, and handle</string>
+    <string name="settings_language">App language</string>
+    <string name="settings_language_desc">Display all app text in your chosen language</string>
+    <string name="settings_theme">App theme</string>
+    <string name="settings_theme_system">System</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_accent">Chat color</string>
+    <string name="settings_font_size">Font size</string>
+    <string name="settings_font_small">Small</string>
+    <string name="settings_font_normal">Normal</string>
+    <string name="settings_font_large">Large</string>
+
+    <string name="settings_msg_notifications">Message notifications</string>
+    <string name="settings_msg_notifications_desc">Show alerts for incoming messages</string>
+    <string name="settings_call_notifications">Call alerts</string>
+    <string name="settings_call_notifications_desc">Show high-priority incoming call alerts</string>
+    <string name="settings_vibration">Vibration</string>
+    <string name="settings_bg_service">Keep background alerts active</string>
+    <string name="settings_bg_service_desc">Receive call and message alerts even outside the app</string>
+    <string name="settings_notification_perm">Notification permission</string>
+    <string name="settings_notification_perm_granted">Allowed</string>
+    <string name="settings_notification_perm_needed">Tap to allow</string>
+    <string name="settings_test_notification">Send test notification</string>
+    <string name="settings_test_notification_sent">Test notification sent</string>
+
+    <string name="settings_online_status">Show online status</string>
+    <string name="settings_online_status_desc">Let others see your active green dot</string>
+    <string name="settings_read_receipts">Read receipts</string>
+    <string name="settings_read_receipts_desc">Share when you have read messages</string>
+    <string name="settings_typing_indicator">Typing indicator</string>
+    <string name="settings_typing_indicator_desc">Show when you are typing</string>
+
+    <string name="settings_enter_to_send">Enter key sends message</string>
+    <string name="settings_auto_download">Auto-download media</string>
+    <string name="settings_auto_download_desc">Automatically prepare photos, voice, and video</string>
+
+    <string name="settings_video_resolution">Video call resolution</string>
+    <string name="settings_video_resolution_desc">Choose default video quality for calls</string>
+    <string name="settings_res_auto">Auto</string>
+    <string name="settings_res_1080p">1080p Full HD</string>
+    <string name="settings_res_360p">360p Data Saver</string>
+
+    <string name="settings_live_translate">Live voice translate on audio calls</string>
+    <string name="settings_live_translate_desc">Speak in one language and the other side hears the translation</string>
+    <string name="settings_speak_language">Language I speak</string>
+    <string name="settings_hear_language">Language the other side hears</string>
+
+    <string name="settings_cache_size">App cache: %1$s</string>
+    <string name="settings_clear_cache">Clear cache</string>
+    <string name="settings_cache_cleared">Cache cleared</string>
+    <string name="settings_app_version">PipChat version 1.0</string>
+    <string name="settings_fcm_note">Note: Keep background alerts enabled to receive calls and messages outside the app.</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_messages">Messages</string>
+    <string name="notif_channel_calls">Incoming Calls</string>
+    <string name="notif_channel_bg">Background Connection</string>
+    <string name="notif_bg_title">PipChat is active</string>
+    <string name="notif_bg_body">Listening for incoming calls and messages</string>
+    <string name="notif_test_title">PipChat Notification</string>
+    <string name="notif_test_body">Call and message alerts are working properly!</string>
+    <string name="notif_incoming_audio_call">Incoming Audio Call</string>
+    <string name="notif_incoming_video_call">Incoming Video Call</string>
+    <string name="notif_action_answer">Answer</string>
+    <string name="notif_action_decline">Decline</string>
+
+    <!-- Call Enhancements -->
+    <string name="call_resolution_cd">Video resolution</string>
+    <string name="call_translate_cd">Live voice translate</string>
+    <string name="call_translate_on">Translate ON</string>
+    <string name="call_translate_off">Translate</string>
+    <string name="call_translate_listening">Listening (%1$s)...</string>
+    <string name="call_translate_translating">Translating...</string>
+    <string name="call_translate_you_said">You said:</string>
+    <string name="call_translate_peer_hears">Peer hears:</string>
+    <string name="call_translate_received">Translated voice:</string>
+    <string name="call_translate_hint">Enable and speak to send live translated voice</string>
+    <string name="call_translate_error">Translation failed</string>
+    <string name="call_pip_resize_cd">Resize preview</string>
+    <string name="call_minimize_cd">Minimize call</string>
+    <string name="call_add_person_cd">Add person</string>
+    <string name="call_add_person_title">Add someone to this call</string>
+    <string name="call_add_person_empty">No contacts available to add</string>
+    <string name="call_added_toast">Added %1$s to call</string>
+    <string name="call_from_to">%1$s → %2$s</string>
+    <string name="call_translate_type_hint">Type to translate &amp; speak</string>
+    <string name="call_translate_send_cd">Translate and send</string>
+    <string name="ai_chat_translate_title">AI Auto Chat Translate</string>
+    <string name="ai_chat_translate_desc">Type in any language and send automatically translated</string>
+    <string name="ai_chat_translate_off">AI Translate</string>
+    <string name="ai_chat_translate_auto_to">AI Auto → %1$s</string>
+    <string name="ai_chat_translate_pick_lang">Choose chat language</string>
+    <string name="ai_chat_translate_sending">AI translating to %1$s...</string>
+    <string name="ai_chat_translate_message_action">Translate with AI</string>
+    <string name="ai_chat_translate_result_title">AI Translation (%1$s)</string>
+    <string name="ai_chat_translate_target_lang">Chat target language</string>
+    <string name="ai_chat_translate_error">AI translation failed</string>
+    <string name="msg_play_voice_cd">Read message aloud</string>
+    <string name="msg_stop_voice_cd">Stop reading</string>
+    <string name="msg_seen_eye_cd">Seen</string>
+    <string name="wallpaper_menu_title">Chat wallpaper</string>
+    <string name="wallpaper_sheet_title">Background theme &amp; photo</string>
+    <string name="wallpaper_scope_me">Only for me</string>
+    <string name="wallpaper_scope_both">For both of us</string>
+    <string name="wallpaper_pick_photo">Choose photo from gallery</string>
+    <string name="wallpaper_photo_choice_title">Where should this photo show?</string>
+    <string name="wallpaper_photo_choice_desc">Apply privately on your device only, or share it for both participants in this chat.</string>
+    <string name="wallpaper_reset_default">Reset to default</string>
+    <string name="wallpaper_applied_me">Wallpaper saved only on your device</string>
+    <string name="wallpaper_applied_both">Wallpaper updated for both phones</string>
+    <string name="secret_lock_exit_cd">Lock and exit</string>
+    <string name="secret_chat_subtitle">End-to-End Encrypted • Auto-lock on exit</string>
+    <string name="secret_lock_now_cd">Lock now</string>
+    <string name="secret_more_options_cd">More options</string>
+    <string name="secret_change_password">Change Password</string>
+    <string name="secret_reset_password">Reset Password &amp; Invalidate Sessions</string>
+    <string name="secret_decrypting_media">Decrypting media securely…</string>
+    <string name="secret_empty_title">Secret Chat is ready</string>
+    <string name="secret_empty_body">All text, images, videos, voice notes, and files here are End-to-End Encrypted and lock automatically when you leave.</string>
+    <string name="secret_composer_hint">Encrypted message…</string>
+    <string name="secret_attach_title">Send Encrypted Media</string>
+    <string name="secret_attach_image">Image</string>
+    <string name="secret_attach_video">Video</string>
+    <string name="secret_attach_file">File / Document</string>
+    <string name="secret_change_pw_hint">Updates only your personal 4-digit password and invalidates previous sessions.</string>
+    <string name="secret_reset_pw_warning">Resetting invalidates all old sessions and immediately locks this chat. You will unlock again using your new PIN.</string>
+    <string name="secret_decrypt_failed">Unable to decrypt this message.</string>
+    <string name="secret_delete_title">Delete secret message?</string>
+    <string name="secret_delete_confirm">This encrypted message will be permanently deleted.</string>
+    <string name="secret_delete_label">Delete</string>
+    <string name="secret_created_title">Secret Chat Created</string>
+    <string name="secret_created_body">Your 4-digit password is saved securely. This chat stays completely hidden from the normal Chat List.</string>
+    <string name="secret_joined_title">Secret Chat Unlocked</string>
+    <string name="secret_joined_body">Your personal password vault is now linked. You can change your own password anytime inside Secret Chat.</string>
+    <string name="secret_unlock_ready_title">Secret Chat Unlocked</string>
+    <string name="secret_unlock_ready_body">Password verified. You can open your hidden private chat now.</string>
+    <string name="secret_open_button">Open Secret Chat</string>
+    <string name="secret_delete_all_title">Permanently delete Secret Chat?</string>
+    <string name="secret_delete_all_body">This action cannot be undone. All encrypted messages, images, videos, voice notes, and files will be permanently deleted, and access will be revoked for both users.</string>
+    <string name="secret_delete_all_confirm_btn">Delete Permanently</string>
+    <string name="about_secret_guide_title">Secret Chat Guide &amp; Commands</string>
+    <string name="about_secret_guide_subtitle">Password Setup, Unlock, Change &amp; Delete commands</string>
+    <string name="about_secret_intro">Type the exact commands below inside a normal chat and press Send. None of these commands ever appear as chat messages.</string>
+    <string name="about_cmd_setup_title">1. Password Setup (Create Secret Chat)</string>
+    <string name="about_cmd_setup_desc">Put your 4-digit PIN inside parentheses followed by uppercase CONFIRM.</string>
+    <string name="about_cmd_unlock_title">2. Secret Chat Unlock</string>
+    <string name="about_cmd_unlock_desc">Send just your 4-digit PIN to verify and open the hidden Secret Chat.</string>
+    <string name="about_cmd_change_title">3. Password Change (Owner only)</string>
+    <string name="about_cmd_change_desc">Use exact casing: Change. Updates the password for both users and invalidates the old password immediately.</string>
+    <string name="about_cmd_delete_title">4. Secret Chat Delete (Owner only)</string>
+    <string name="about_cmd_delete_desc">Use uppercase DELETE. After confirmation, permanently wipes all messages, media, files, and revokes access for both users.</string>
+    <string name="about_secret_security_title">Important Security Notes</string>
+    <string name="about_secret_security_body">• All messages and files are End-to-End Encrypted.\n• Passwords are never stored in plain text.\n• Only the authorized Chat Owner can change the shared password or delete Secret Chat.\n• Repeated wrong attempts trigger a temporary lockout.\n• Leaving the chat or backgrounding the app locks it automatically.</string>
+    <string name="about_secret_close_btn">Got it</string>
+</resources>
