@@ -117,26 +117,30 @@ jobs:
         shell: bash
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          DEBUG_KEYSTORE_SHA1: ${{ secrets.DEBUG_KEYSTORE_SHA1 }}
         run: |
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            echo "Restoring debug.keystore from GitHub Secret..."
+            echo "Restoring debug.keystore from DEBUG_KEYSTORE_BASE64 secret..."
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
           elif [ -f debug.keystore.base64 ]; then
             echo "Restoring debug.keystore from debug.keystore.base64..."
             tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
           else
-            echo "Generating fallback debug.keystore..."
-            keytool -genkeypair -v -storetype PKCS12 \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+            echo "::error::Missing persistent signing keystore! Add your keystore as GitHub Actions secret DEBUG_KEYSTORE_BASE64 so every release keeps the same signature and updates install cleanly."
+            exit 1
           fi
 
           test -s debug.keystore
-          keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null
+          ACTUAL_SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | grep -m 1 "SHA1:" | awk '{print $2}' | tr -d ':' | tr '[:lower:]' '[:upper:]')
+          ACTUAL_SHA1_COLON=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | grep -m 1 "SHA1:" | awk '{print $2}')
+          echo "Keystore SHA-1: $ACTUAL_SHA1_COLON"
+          if [ -n "$DEBUG_KEYSTORE_SHA1" ]; then
+            EXPECTED_CLEAN=$(printf '%s' "$DEBUG_KEYSTORE_SHA1" | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')
+            if [ "$ACTUAL_SHA1" != "$EXPECTED_CLEAN" ]; then
+              echo "::error::Keystore SHA-1 mismatch! Expected $EXPECTED_CLEAN, got $ACTUAL_SHA1."
+              exit 1
+            fi
+          fi
           echo "Verified debug.keystore successfully."
 
           if [ ! -f .env ] && [ -f .env.example ]; then
@@ -165,7 +169,8 @@ jobs:
           echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
           echo "Detected $RELEASE_TITLE ($APP_TAG)"
 
-      - name: Build signed APK
+      - name: Build & verify signed APK
+        id: apk_build
         shell: bash
         run: |
           chmod +x ./gradlew
@@ -175,8 +180,21 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8" \
             --stacktrace
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/${{ steps.app_version.outputs.apk_name }}"
-          ls -lh "dist/${{ steps.app_version.outputs.apk_name }}"
+          APK_PATH="dist/${{ steps.app_version.outputs.apk_name }}"
+          cp app/build/outputs/apk/debug/app-debug.apk "$APK_PATH"
+
+          # Verify APK signature with apksigner before publishing
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BUILD_TOOLS_DIR=$(ls -1 "$SDK_ROOT/build-tools" | sort -V | tail -n 1)
+          APKSIGNER="$SDK_ROOT/build-tools/$BUILD_TOOLS_DIR/apksigner"
+          "$APKSIGNER" verify --print-certs "$APK_PATH"
+          APK_SHA1=$("$APKSIGNER" verify --print-certs "$APK_PATH" | grep -m 1 "SHA-1 digest" | awk '{print toupper($NF)}' | sed 's/../&:/g;s/:$//')
+          APK_SIZE=$(du -h "$APK_PATH" | awk '{print $1}')
+          APK_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          echo "apk_size=$APK_SIZE" >> "$GITHUB_OUTPUT"
+          echo "apk_sha1=$APK_SHA1" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
+          echo "Verified APK: $APK_PATH ($APK_SIZE, SHA-1: $APK_SHA1)"
 
       - name: Publish APK to GitHub Releases
         shell: bash
@@ -191,7 +209,10 @@ jobs:
           cat > release_notes.md <<EOF
           ## $TITLE
 
-          Download **${{ steps.app_version.outputs.apk_name }}** below and install it on your Android device to update PipTalk.
+          Download **${{ steps.app_version.outputs.apk_name }}** (${{ steps.apk_build.outputs.apk_size }}) below and install it on your Android device to update PipTalk.
+
+          - **SHA-1:** \`${{ steps.apk_build.outputs.apk_sha1 }}\`
+          - **SHA-256:** \`${{ steps.apk_build.outputs.apk_sha256 }}\`
 
           ### Latest change
           $COMMIT_MSG
