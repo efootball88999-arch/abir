@@ -5,6 +5,8 @@ on:
     branches:
       - main
       - master
+    tags:
+      - "v*"
   workflow_dispatch:
 
 permissions:
@@ -18,7 +20,7 @@ jobs:
   build-and-release:
     name: Build APK & Publish GitHub Release
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -30,23 +32,59 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install required Android SDK platform & build-tools
+      - name: Configure Android SDK & install API 37
         shell: bash
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          PLATFORM_PKG=$(sdkmanager --list 2>/dev/null | grep -oE 'platforms;android-37(\.[0-9]+)?' | sort -V | tail -n 1 || true)
-          if [ -z "$PLATFORM_PKG" ]; then
-            PLATFORM_PKG="platforms;android-37.0"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          SDKMANAGER=""
+          if command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          elif [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          else
+            FOUND="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+            SDKMANAGER="$FOUND"
           fi
-          BUILD_TOOLS_PKG=$(sdkmanager --list 2>/dev/null | grep -oE 'build-tools;37(\.[0-9]+){1,2}' | sort -V | tail -n 1 || true)
-          if [ -z "$BUILD_TOOLS_PKG" ]; then
-            BUILD_TOOLS_PKG="build-tools;37.0.0"
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found under $SDK_ROOT"
+            exit 1
           fi
-          echo "Installing $PLATFORM_PKG and $BUILD_TOOLS_PKG"
-          sdkmanager "$PLATFORM_PKG" "$BUILD_TOOLS_PKG"
+
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+
+          find_pkg() {
+            local pattern="$1"
+            local match=""
+            for ch in 0 1 2 3; do
+              match=$("$SDKMANAGER" --channel="$ch" --list 2>/dev/null | grep -oE "$pattern" | sort -V | tail -n 1 || true)
+              if [ -n "$match" ]; then
+                echo "$match"
+                return 0
+              fi
+            done
+            return 1
+          }
+
+          if [ ! -d "$SDK_ROOT/platforms/android-37.0" ] && [ ! -d "$SDK_ROOT/platforms/android-37" ]; then
+            PLATFORM_PKG=$(find_pkg 'platforms;android-37(\.[0-9]+)?' || echo "platforms;android-37.0")
+            echo "Installing $PLATFORM_PKG"
+            "$SDKMANAGER" "$PLATFORM_PKG" || "$SDKMANAGER" --channel=1 "$PLATFORM_PKG"
+          else
+            echo "Android 37 platform already installed."
+          fi
+
+          if [ ! -d "$SDK_ROOT/build-tools/37.0.0" ]; then
+            BUILD_TOOLS_PKG=$(find_pkg 'build-tools;37(\.[0-9]+){1,2}' || echo "build-tools;37.0.0")
+            echo "Installing $BUILD_TOOLS_PKG"
+            "$SDKMANAGER" "$BUILD_TOOLS_PKG" || "$SDKMANAGER" --channel=1 "$BUILD_TOOLS_PKG"
+          else
+            echo "Android build-tools 37 already installed."
+          fi
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -75,6 +113,10 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+          test -s debug.keystore
+          keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null
+          echo "Verified debug.keystore successfully."
+
           if [ ! -f .env ] && [ -f .env.example ]; then
             cp .env.example .env
           elif [ ! -f .env ]; then
@@ -88,7 +130,7 @@ jobs:
           VERSION_CODE=$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*=\s*([0-9]+).*/\1/')
           VERSION_NAME=$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*=\s*"([^"]+)".*/\1/')
           if [ -z "$VERSION_CODE" ] || [ -z "$VERSION_NAME" ]; then
-            echo "Failed to parse versionCode or versionName from app/build.gradle.kts"
+            echo "ERROR: Could not parse versionCode or versionName from app/build.gradle.kts"
             exit 1
           fi
           APP_TAG="v${VERSION_NAME}-b${VERSION_CODE}"
@@ -105,7 +147,11 @@ jobs:
         shell: bash
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          ./gradlew :app:assembleDebug \
+            --no-daemon \
+            --no-configuration-cache \
+            -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8" \
+            --stacktrace
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk "dist/${{ steps.app_version.outputs.apk_name }}"
           ls -lh "dist/${{ steps.app_version.outputs.apk_name }}"
@@ -118,26 +164,35 @@ jobs:
           TAG="${{ steps.app_version.outputs.tag }}"
           TITLE="${{ steps.app_version.outputs.title }}"
           APK_PATH="dist/${{ steps.app_version.outputs.apk_name }}"
-          NOTES=$(printf "PipTalk **v%s (Build %s)**\n\nDownload **%s** below and install it on your Android device to update." \
-            "${{ steps.app_version.outputs.version_name }}" \
-            "${{ steps.app_version.outputs.version_code }}" \
-            "${{ steps.app_version.outputs.apk_name }}")
+          COMMIT_MSG=$(git log -1 --pretty=%B | head -n 10)
+
+          cat > release_notes.md <<EOF
+          ## $TITLE
+
+          Download **${{ steps.app_version.outputs.apk_name }}** below and install it on your Android device to update PipTalk.
+
+          ### Latest change
+          $COMMIT_MSG
+          EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Updating existing release $TAG..."
             gh release upload "$TAG" "$APK_PATH" --clobber
-            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --latest
+            gh release edit "$TAG" --title "$TITLE" --notes-file release_notes.md --latest
           else
             echo "Creating new release $TAG..."
-            gh release create "$TAG" "$APK_PATH" \
+            if ! gh release create "$TAG" "$APK_PATH" \
               --target "$GITHUB_SHA" \
               --title "$TITLE" \
-              --notes "$NOTES" \
-              --generate-notes \
-              --latest
+              --notes-file release_notes.md \
+              --latest; then
+              echo "ERROR: Failed to publish GitHub Release."
+              echo "Check repo Settings -> Actions -> General -> Workflow permissions -> Read and write permissions."
+              exit 1
+            fi
           fi
 
-      - name: Clean up temporary keystore
+      - name: Clean up temporary files
         if: always()
         shell: bash
-        run: rm -f debug.keystore
+        run: rm -f debug.keystore release_notes.md
