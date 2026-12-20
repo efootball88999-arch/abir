@@ -73,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -242,7 +243,7 @@ fun HomeTabsScreen(
                             selectedTab == 1 -> "People"
                             selectedTab == 2 -> "Stories"
                             selectedTab == 3 -> "Menu"
-                            else -> "PipChat"
+                            else -> "PipTalk"
                         },
                         isBrandHome = selectedTab == 0 && !showCallsSubScreen,
                         showBack = showCallsSubScreen,
@@ -434,6 +435,7 @@ fun HomeTabsScreen(
         val pinned = targetChat.isPinnedBy(currentUserId)
         AlertDialog(
             onDismissRequest = { chatContextTarget = null },
+            shape = RectangleShape,
             title = {
                 Text(
                     text = targetChat.displayTitle(currentUserId, selfTitle),

@@ -93,6 +93,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -1616,6 +1617,7 @@ private fun ActiveCallContent(
     if (showResolutionDialog) {
         AlertDialog(
             onDismissRequest = { showResolutionDialog = false },
+            shape = RectangleShape,
             title = { Text(stringResource(R.string.settings_video_resolution)) },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -1660,6 +1662,7 @@ private fun ActiveCallContent(
         val candidates = availableContacts.filter { (uid, _) -> uid !in call.memberUids }
         AlertDialog(
             onDismissRequest = { showAddParticipantDialog = false },
+            shape = RectangleShape,
             title = { Text(stringResource(R.string.call_add_person_title)) },
             text = {
                 if (candidates.isEmpty()) {
@@ -1686,7 +1689,7 @@ private fun ActiveCallContent(
                                     }
                                     showAddParticipantDialog = false
                                 },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RectangleShape,
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                                 modifier = Modifier
                                     .fillMaxWidth()

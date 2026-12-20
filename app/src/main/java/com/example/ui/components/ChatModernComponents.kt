@@ -60,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -455,6 +456,7 @@ fun CreatePollDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RectangleShape,
         icon = { Icon(Icons.Filled.Poll, contentDescription = null) },
         title = { Text(stringResource(R.string.poll_dialog_title)) },
         text = {
@@ -517,7 +519,10 @@ fun ForwardMessageSheet(
     onDismiss: () -> Unit,
     onSelectTargetChat: (Chat) -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RectangleShape
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -585,7 +590,10 @@ fun StarredMessagesDialog(
     onDismiss: () -> Unit,
     onOpenChat: (String) -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RectangleShape
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -638,7 +646,7 @@ fun StarredMessagesDialog(
                                 onOpenChat(msg.chatId)
                                 onDismiss()
                             },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RectangleShape,
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                             modifier = Modifier.fillMaxWidth()
                         ) {

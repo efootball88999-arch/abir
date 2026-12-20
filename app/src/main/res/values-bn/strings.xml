@@ -1,9 +1,9 @@
 <resources>
-    <string name="app_name">PipChat</string>
-    <string name="brand_title_bn">PipChat</string>
+    <string name="app_name">PipTalk</string>
+    <string name="brand_title_bn">PipTalk</string>
 
     <!-- Auth Screen -->
-    <string name="auth_welcome_title">PipChat-এ স্বাগতম</string>
+    <string name="auth_welcome_title">PipTalk-এ স্বাগতম</string>
     <string name="auth_welcome_subtitle">প্রিয়জন ও বন্ধুদের সাথে ফুল এইচডি ভিডিও কল, ভয়েস ও রিয়েল-টাইম মেসেজিং</string>
     <string name="auth_privacy_note">আপনার চ্যাট ও পরিচিতি আপনার গুগল অ্যাকাউন্টে সুরক্ষিত থাকে</string>
     <string name="auth_google_sign_in_button">গুগল দিয়ে সাইন ইন করুন</string>
@@ -34,7 +34,7 @@
     <string name="empty_chats_title">এখনও কোনো কথোপকথন নেই</string>
     <string name="empty_chats_subtitle">নতুন চ্যাট শুরু করতে নিচের বোতামে ট্যাপ করুন বা আপনার হ্যান্ডেল বন্ধুদের দিন</string>
     <string name="chat_self_title">নিজের নোটস (আপনি)</string>
-    <string name="chat_self_welcome">স্বাগতম! PipChat-এ আপনার গুরুত্বপূর্ণ নোট, ছবি, ভয়েস বা রিমাইন্ডার সংরক্ষণ করুন।</string>
+    <string name="chat_self_welcome">স্বাগতম! PipTalk-এ আপনার গুরুত্বপূর্ণ নোট, ছবি, ভয়েস বা রিমাইন্ডার সংরক্ষণ করুন।</string>
     <string name="chat_no_messages_yet">কথোপকথন শুরু করুন</string>
     <string name="chat_pinned_label">পিন করা হয়েছে</string>
     <string name="chat_unpinned_label">পিন সরানো হয়েছে</string>
@@ -50,7 +50,7 @@
     <string name="chat_cancel_reply_cd">উত্তর বাতিল করুন</string>
     <string name="chat_edited_badge">সম্পাদিত</string>
     <string name="chat_deleted_placeholder">এই মেসেজটি মুছে ফেলা হয়েছে</string>
-    <string name="chat_direct_subtitle">PipChat • রিয়েল-টাইম চ্যাট</string>
+    <string name="chat_direct_subtitle">PipTalk • রিয়েল-টাইম চ্যাট</string>
     <string name="chat_online_status">Active now</string>
     <string name="profile_active_now">সক্রিয় আছেন (অনলাইন)</string>
     <string name="chat_typing_status">%1$s টাইপ করছেন...</string>
@@ -281,16 +281,16 @@
     <string name="settings_cache_size">অ্যাপ ক্যাশ: %1$s</string>
     <string name="settings_clear_cache">ক্যাশ পরিষ্কার করুন</string>
     <string name="settings_cache_cleared">ক্যাশ পরিষ্কার করা হয়েছে</string>
-    <string name="settings_app_version">PipChat ভার্সন 1.0</string>
+    <string name="settings_app_version">PipTalk ভার্সন 2.1</string>
     <string name="settings_fcm_note">দ্রষ্টব্য: ফোন রিস্টার্ট বা অ্যাপ পুরোপুরি ফোর্স-ক্লোজ করার পর রিয়েল-টাইম সার্ভার পুশ পেতে ব্যাকগ্রাউন্ড সেবা চালু রাখুন।</string>
 
     <!-- Notifications -->
     <string name="notif_channel_messages">মেসেজ নোটিফিকেশন</string>
     <string name="notif_channel_calls">কল অ্যালার্ট</string>
     <string name="notif_channel_bg">ব্যাকগ্রাউন্ড সংযোগ</string>
-    <string name="notif_bg_title">PipChat চালু আছে</string>
+    <string name="notif_bg_title">PipTalk চালু আছে</string>
     <string name="notif_bg_body">নতুন কল ও মেসেজের জন্য অপেক্ষা করছে</string>
-    <string name="notif_test_title">PipChat নোটিফিকেশন</string>
+    <string name="notif_test_title">PipTalk নোটিফিকেশন</string>
     <string name="notif_test_body">আপনার কল ও মেসেজ নোটিফিকেশন সঠিকভাবে কাজ করছে!</string>
     <string name="notif_incoming_audio_call">Incoming Audio Call</string>
     <string name="notif_incoming_video_call">Incoming Video Call</string>
@@ -385,4 +385,35 @@
     <string name="about_secret_security_title">গুরুত্বপূর্ণ নিরাপত্তা তথ্য</string>
     <string name="about_secret_security_body">• সব মেসেজ ও ফাইল End-to-End Encrypted থাকে।\n• পাসওয়ার্ড কখনোই সরাসরি ডেটাবেজে সংরক্ষিত হয় না।\n• Delete ও Password Change শুধু অনুমোদিত Chat Owner করতে পারবেন।\n• বারবার ভুল পাসওয়ার্ড দিলে সাময়িকভাবে অ্যাক্সেস ব্লক হবে।\n• চ্যাট থেকে বের হলে বা ব্যাকগ্রাউন্ডে গেলে স্বয়ংক্রিয়ভাবে লক হয়ে যায়।</string>
     <string name="about_secret_close_btn">বুঝেছি</string>
+
+    <!-- OTA App Update System -->
+    <string name="settings_section_updates">অ্যাপ আপডেট</string>
+    <string name="update_current_version_label">ইনস্টলকৃত ভার্সন: v%1$s (কোড %2$d)</string>
+    <string name="update_status_up_to_date">আপনার অ্যাপটি আপ-টু-ডেট আছে</string>
+    <string name="update_status_available">নতুন আপডেট পাওয়া গেছে: v%1$s</string>
+    <string name="update_check_now_title">আপডেট চেক করুন</string>
+    <string name="update_checking_msg">নতুন ভার্সন খোঁজা হচ্ছে…</string>
+    <string name="update_up_to_date_toast">আপনার কাছে সর্বশেষ ভার্সনটি (v%1$s) আছে</string>
+    <string name="update_check_failed_toast">আপডেট চেক করা যায়নি। আবার চেষ্টা করুন।</string>
+    <string name="update_available_title">নতুন আপডেট এসেছে</string>
+    <string name="update_mandatory_badge">বাধ্যতামূলক আপডেট</string>
+    <string name="update_whats_new_label">নতুন কী আছে</string>
+    <string name="update_safe_install_note">নিরাপদে ইনস্টল করার জন্য আপনার ব্রাউজারে অফিসিয়াল HTTPS ডাউনলোড লিংক খুলবে।</string>
+    <string name="update_download_install_btn">Download &amp; Install Update</string>
+    <string name="update_later_btn">পরে</string>
+    <string name="update_open_url_failed_toast">আপডেট ডাউনলোড লিংকটি খোলা যায়নি।</string>
+    <string name="update_publish_row_title">নতুন আপডেট প্রকাশ করুন</string>
+    <string name="update_publish_row_subtitle">ইনস্টলকৃত সব ফোনে সাথে সাথে নোটিফিকেশন পাঠান</string>
+    <string name="update_publish_title">নতুন অ্যাপ আপডেট প্রকাশ করুন</string>
+    <string name="update_publish_subtitle">প্রকাশ করার সাথে সাথে পুরোনো সব ফোনে New Update Available নোটিফিকেশন দেখাবে।</string>
+    <string name="update_version_code_label">ভার্সন কোড</string>
+    <string name="update_version_name_label">ভার্সন নাম</string>
+    <string name="update_title_field_label">নোটিফিকেশন শিরোনাম</string>
+    <string name="update_download_url_label">HTTPS ডাউনলোড / রিলিজ লিংক</string>
+    <string name="update_url_https_error">লিংকটি অবশ্যই https:// দিয়ে শুরু হতে হবে</string>
+    <string name="update_notes_field_label">পরিবর্তনের বিবরণ (Release Notes)</string>
+    <string name="update_mandatory_switch_label">সবাইকে বাধ্যতামূলক আপডেট করতে বলুন</string>
+    <string name="update_publish_btn">প্রকাশ করুন</string>
+    <string name="update_published_toast">আপডেট v%1$s সব ডিভাইসে প্রকাশ করা হয়েছে!</string>
+    <string name="update_notif_body">ভার্সন %1$s প্রস্তুত। ডাউনলোড ও ইনস্টল করতে ট্যাপ করুন।</string>
 </resources>

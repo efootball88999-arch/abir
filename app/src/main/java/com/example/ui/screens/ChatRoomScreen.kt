@@ -559,7 +559,8 @@ fun ChatRoomScreen(
                             }
                             DropdownMenu(
                                 expanded = showChatMoreMenu,
-                                onDismissRequest = { showChatMoreMenu = false }
+                                onDismissRequest = { showChatMoreMenu = false },
+                                shape = RectangleShape
                             ) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.action_search)) },
@@ -1423,6 +1424,7 @@ fun ChatRoomScreen(
     editingMessage?.let { target ->
         AlertDialog(
             onDismissRequest = { editingMessage = null },
+            shape = RectangleShape,
             title = { Text(stringResource(R.string.edit_message_title)) },
             text = {
                 OutlinedTextField(
@@ -1451,7 +1453,10 @@ fun ChatRoomScreen(
     }
 
     if (showAttachSheet) {
-        ModalBottomSheet(onDismissRequest = { showAttachSheet = false }) {
+        ModalBottomSheet(
+            onDismissRequest = { showAttachSheet = false },
+            shape = RectangleShape
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1661,6 +1666,7 @@ fun ChatRoomScreen(
         val chatIdForWp = activeChat?.id.orEmpty()
         AlertDialog(
             onDismissRequest = { pendingWallpaperPhotoUri = null },
+            shape = RectangleShape,
             title = {
                 Text(
                     text = stringResource(R.string.wallpaper_photo_choice_title),
@@ -1743,6 +1749,7 @@ fun ChatRoomScreen(
         if (targetSecretId.isNotBlank()) {
             AlertDialog(
                 onDismissRequest = { secretUnlockPrompt = null },
+                shape = RectangleShape,
                 icon = {
                     Icon(
                         imageVector = Icons.Filled.Lock,
@@ -1780,6 +1787,7 @@ fun ChatRoomScreen(
     secretDeleteConfirmPrompt?.let { deletePrompt ->
         AlertDialog(
             onDismissRequest = { secretDeleteConfirmPrompt = null },
+            shape = RectangleShape,
             icon = {
                 Icon(
                     imageVector = Icons.Filled.Delete,
@@ -1831,7 +1839,10 @@ private fun ChatWallpaperSheet(
     onResetDefault: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RectangleShape
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1864,7 +1875,7 @@ private fun ChatWallpaperSheet(
                 items(ChatWallpaperTheme.entries, key = { it.id }) { theme ->
                     Surface(
                         onClick = { onSelectTheme(theme) },
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RectangleShape,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .size(width = 78.dp, height = 104.dp)
@@ -1879,7 +1890,7 @@ private fun ChatWallpaperSheet(
                         ) {
                             Surface(
                                 color = Color.Black.copy(alpha = 0.42f),
-                                shape = RoundedCornerShape(8.dp)
+                                shape = RectangleShape
                             ) {
                                 Text(
                                     text = theme.label,

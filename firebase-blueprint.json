@@ -547,6 +547,23 @@
         "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp." }
       },
       "required": ["senderId", "memberUids", "chunkIndex", "dataBase64", "createdAt"]
+    },
+    "AppRelease": {
+      "title": "AppRelease",
+      "description": "Published OTA app update metadata readable by signed-in users and writable strictly by the app owner.",
+      "type": "object",
+      "properties": {
+        "versionCode": { "type": "integer", "description": "Monotonic integer Android versionCode." },
+        "versionName": { "type": "string", "description": "Human-readable version label (e.g. 2.2)." },
+        "title": { "type": "string", "description": "Update headline." },
+        "releaseNotes": { "type": "string", "description": "Changelog or summary of changes." },
+        "downloadUrl": { "type": "string", "description": "HTTPS download or release page URL." },
+        "mandatory": { "type": "boolean", "description": "Whether the update is required." },
+        "minSupportedVersionCode": { "type": "integer", "description": "Minimum supported versionCode." },
+        "publishedByUid": { "type": "string", "description": "UID of the owner who published the release." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of publication." }
+      },
+      "required": ["versionCode", "versionName", "title", "releaseNotes", "downloadUrl", "mandatory", "minSupportedVersionCode", "publishedByUid", "updatedAt"]
     }
   },
   "firestore": {
@@ -593,6 +610,10 @@
     "/calls/{callId}/audioChunks/{chunkId}": {
       "schema": { "$ref": "#/entities/CallAudioChunk" },
       "description": "Relay fallback audio chunk ring buffer scoped to call memberUids."
+    },
+    "/appReleases/{releaseId}": {
+      "schema": { "$ref": "#/entities/AppRelease" },
+      "description": "Latest published app release metadata (/appReleases/latest)."
     }
   }
 }

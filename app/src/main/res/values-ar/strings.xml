@@ -1,7 +1,7 @@
 <resources>
-    <string name="app_name">PipChat</string>
-    <string name="brand_title_bn">PipChat</string>
-    <string name="auth_welcome_title">مرحبًا بك في PipChat</string>
+    <string name="app_name">PipTalk</string>
+    <string name="brand_title_bn">PipTalk</string>
+    <string name="auth_welcome_title">مرحبًا بك في PipTalk</string>
     <string name="auth_welcome_subtitle">مكالمات فيديو عالية الدقة، رسائل صوتية، ترجمة فورية ودردشة مباشرة</string>
     <string name="auth_privacy_note">تبقى محادثاتك وجهات اتصالك محمية بحساب Google الخاص بك</string>
     <string name="auth_google_sign_in_button">تسجيل الدخول عبر Google</string>
@@ -26,7 +26,7 @@
     <string name="empty_chats_title">لا توجد محادثات بعد</string>
     <string name="empty_chats_subtitle">اضغط أدناه لبدء محادثة جديدة</string>
     <string name="chat_self_title">ملاحظاتي (أنت)</string>
-    <string name="chat_self_welcome">مرحبًا! احفظ ملاحظاتك وصورك وتسجيلاتك الصوتية في PipChat.</string>
+    <string name="chat_self_welcome">مرحبًا! احفظ ملاحظاتك وصورك وتسجيلاتك الصوتية في PipTalk.</string>
     <string name="chat_no_messages_yet">ابدأ المحادثة</string>
     <string name="chat_type_message_hint">اكتب رسالة...</string>
     <string name="chat_online_status">Active now</string>
@@ -103,14 +103,14 @@
     <string name="settings_cache_size">ذاكرة التخزين المؤقت: %1$s</string>
     <string name="settings_clear_cache">مسح الذاكرة المؤقتة</string>
     <string name="settings_cache_cleared">تم مسح الذاكرة المؤقتة</string>
-    <string name="settings_app_version">إصدار PipChat 1.0</string>
+    <string name="settings_app_version">إصدار PipTalk 2.1</string>
     <string name="settings_fcm_note">ملاحظة: أبقِ خدمة الخلفية مفعلة لاستقبال تنبيهات المكالمات والرسائل خارج التطبيق.</string>
     <string name="notif_channel_messages">الرسائل</string>
     <string name="notif_channel_calls">المكالمات الواردة</string>
     <string name="notif_channel_bg">اتصال الخلفية</string>
-    <string name="notif_bg_title">PipChat نشط</string>
+    <string name="notif_bg_title">PipTalk نشط</string>
     <string name="notif_bg_body">بانتظار المكالمات والرسائل الجديدة</string>
-    <string name="notif_test_title">إشعار PipChat</string>
+    <string name="notif_test_title">إشعار PipTalk</string>
     <string name="notif_test_body">إشعارات المكالمات والرسائل تعمل بنجاح!</string>
     <string name="notif_incoming_audio_call">Incoming Audio Call</string>
     <string name="notif_incoming_video_call">Incoming Video Call</string>

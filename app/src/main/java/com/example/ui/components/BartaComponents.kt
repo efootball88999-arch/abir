@@ -53,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -212,7 +213,10 @@ fun NewChatBottomSheet(
     var handleInput by remember { mutableStateOf("") }
     val clipboard = LocalClipboardManager.current
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RectangleShape
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -228,7 +232,7 @@ fun NewChatBottomSheet(
 
             // Shareable Handle Card
             Surface(
-                shape = MaterialTheme.shapes.medium,
+                shape = RectangleShape,
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
             ) {
                 Row(
@@ -358,7 +362,10 @@ fun CreateGroupBottomSheet(
     var groupName by remember { mutableStateOf("") }
     val selectedIds = remember { mutableStateListOf<String>() }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RectangleShape
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -469,6 +476,7 @@ fun AddContactDialog(
     var handle by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RectangleShape,
         icon = { Icon(Icons.Filled.PersonAdd, contentDescription = null) },
         title = { Text(stringResource(R.string.contacts_add_button)) },
         text = {

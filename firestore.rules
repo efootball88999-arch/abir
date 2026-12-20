@@ -718,5 +718,51 @@ service cloud.firestore {
                          (existing().senderId == request.auth.uid || isSecretChatOwner(secretChatId));
       }
     }
+
+    // 7. App Release / OTA Update Metadata (read by signed-in users, published strictly by app owner)
+    function isAppOwner() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email == 'efootball88999@gmail.com';
+    }
+
+    function isValidAppRelease(data) {
+      return data.versionCode is int &&
+             data.versionCode >= 1 && data.versionCode <= 1000000 &&
+             data.versionName is string &&
+             data.versionName.size() >= 1 && data.versionName.size() <= 32 &&
+             data.title is string &&
+             data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.releaseNotes is string &&
+             data.releaseNotes.size() <= 1500 &&
+             data.downloadUrl is string &&
+             data.downloadUrl.size() >= 10 && data.downloadUrl.size() <= 500 &&
+             data.downloadUrl.matches('^https://[^\\s]+$') &&
+             data.mandatory is bool &&
+             data.minSupportedVersionCode is int &&
+             data.minSupportedVersionCode >= 0 && data.minSupportedVersionCode <= 1000000 &&
+             isValidId(data.publishedByUid) &&
+             data.publishedByUid == request.auth.uid &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /appReleases/{releaseId} {
+      allow get: if isSignedIn() && releaseId == 'latest';
+      allow list: if false;
+
+      allow create: if isAppOwner() &&
+                       releaseId == 'latest' &&
+                       incoming().keys().hasAll(['versionCode', 'versionName', 'title', 'releaseNotes', 'downloadUrl', 'mandatory', 'minSupportedVersionCode', 'publishedByUid', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['versionCode', 'versionName', 'title', 'releaseNotes', 'downloadUrl', 'mandatory', 'minSupportedVersionCode', 'publishedByUid', 'updatedAt']) &&
+                       isValidAppRelease(incoming());
+
+      allow update: if isAppOwner() &&
+                       releaseId == 'latest' &&
+                       incoming().keys().hasAll(['versionCode', 'versionName', 'title', 'releaseNotes', 'downloadUrl', 'mandatory', 'minSupportedVersionCode', 'publishedByUid', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['versionCode', 'versionName', 'title', 'releaseNotes', 'downloadUrl', 'mandatory', 'minSupportedVersionCode', 'publishedByUid', 'updatedAt']) &&
+                       isValidAppRelease(incoming());
+
+      allow delete: if false;
+    }
   }
 }

@@ -102,14 +102,22 @@ import com.example.settings.ChatTranslateLanguage
 import com.example.settings.TranslateLanguage
 import com.example.settings.VideoCallResolution
 import com.example.ui.components.BartaAvatar
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.SystemUpdate
+import com.example.BuildConfig
+import androidx.compose.ui.graphics.RectangleShape
 import com.example.ui.components.LiquidGlass
 import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.LiquidGlassNotificationController
+import com.example.ui.components.PublishUpdateDialog
 import com.example.ui.components.liquidGlassSurface
 import com.example.ui.theme.AppAccentStyle
 import com.example.ui.theme.AppAppearanceStore
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.LocalBartaColors
+import com.example.update.AppRelease
+import com.example.update.AppUpdateRepository
+import com.example.update.isUpdateAvailable
 import com.example.viewmodel.MainViewModel
 import kotlinx.coroutines.launch
 
@@ -117,6 +125,10 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(
     viewModel: MainViewModel,
+    latestRelease: AppRelease? = null,
+    isAppOwner: Boolean = false,
+    appUpdateRepository: AppUpdateRepository? = null,
+    onShowUpdateDialog: () -> Unit = {},
     onBack: () -> Unit,
     onOpenProfile: () -> Unit,
     onOpenChatAppearance: () -> Unit = {}
@@ -145,9 +157,16 @@ fun SettingsScreen(
     var showHearLangDialog by remember { mutableStateOf(false) }
     var showChatTargetLangDialog by remember { mutableStateOf(false) }
     var showSecretGuideDialog by remember { mutableStateOf(false) }
+    var showPublishUpdateDialog by remember { mutableStateOf(false) }
+    var isCheckingUpdates by remember { mutableStateOf(false) }
+    var isPublishingUpdate by remember { mutableStateOf(false) }
+    var publishUpdateError by remember { mutableStateOf<String?>(null) }
 
     val testNotifSentMsg = stringResource(R.string.settings_test_notification_sent)
     val cacheClearedMsg = stringResource(R.string.settings_cache_cleared)
+    val upToDateMsg = stringResource(R.string.update_up_to_date_toast, BuildConfig.VERSION_NAME)
+    val updateCheckFailedMsg = stringResource(R.string.update_check_failed_toast)
+    val updateCheckingMsg = stringResource(R.string.update_checking_msg)
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -205,7 +224,7 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         BartaAvatar(
-                            name = profile?.displayName.orEmpty().ifBlank { "PipChat" },
+                            name = profile?.displayName.orEmpty().ifBlank { "PipTalk" },
                             colorHex = profile?.avatarColorHex.orEmpty().ifBlank { "#4F46E5" },
                             photoBase64 = profile?.photoBase64.orEmpty(),
                             isOnline = settings.showOnlineStatus,
@@ -431,7 +450,7 @@ fun SettingsScreen(
                         subtitle = null,
                         onClick = {
                             LiquidGlassNotificationController.showMessage(
-                                title = "PipChat",
+                                title = "PipTalk",
                                 message = "✨ Liquid Glass notification animation is active!",
                                 avatarColorHex = "#745AF6",
                                 isAccentAqua = false
@@ -452,7 +471,7 @@ fun SettingsScreen(
                         subtitle = "See the animated glass banner, shimmer & glow",
                         onClick = {
                             LiquidGlassNotificationController.showMessage(
-                                title = profile?.displayName?.ifBlank { "PipChat" } ?: "PipChat",
+                                title = profile?.displayName?.ifBlank { "PipTalk" } ?: "PipTalk",
                                 message = "Hey! This is your new Liquid Glass animated notification.",
                                 avatarColorHex = profile?.avatarColorHex?.ifBlank { "#4CCDC1" } ?: "#4CCDC1",
                                 avatarPhotoBase64 = profile?.photoBase64.orEmpty(),
@@ -617,6 +636,63 @@ fun SettingsScreen(
                 }
             }
 
+            // 8b. App Updates (OTA)
+            item {
+                val hasUpdate = isUpdateAvailable(latestRelease, BuildConfig.VERSION_CODE)
+                SettingsSectionHeader(stringResource(R.string.settings_section_updates))
+                SettingsGroupCard {
+                    val statusSubtitle = when {
+                        isCheckingUpdates -> updateCheckingMsg
+                        hasUpdate && latestRelease != null -> stringResource(
+                            R.string.update_status_available,
+                            latestRelease.versionName
+                        )
+                        else -> stringResource(R.string.update_status_up_to_date)
+                    }
+                    SettingsActionRow(
+                        icon = Icons.Filled.SystemUpdate,
+                        title = stringResource(R.string.update_check_now_title),
+                        subtitle = "${stringResource(R.string.update_current_version_label, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)} • $statusSubtitle",
+                        tint = if (hasUpdate) LiquidGlass.Violet else MaterialTheme.colorScheme.onSurfaceVariant,
+                        onClick = {
+                            if (hasUpdate) {
+                                onShowUpdateDialog()
+                            } else if (appUpdateRepository != null && !isCheckingUpdates) {
+                                isCheckingUpdates = true
+                                scope.launch {
+                                    val result = appUpdateRepository.fetchLatestRelease()
+                                    isCheckingUpdates = false
+                                    result.onSuccess { fetched ->
+                                        if (isUpdateAvailable(fetched, BuildConfig.VERSION_CODE)) {
+                                            onShowUpdateDialog()
+                                        } else {
+                                            snackbarHostState.showSnackbar(upToDateMsg)
+                                        }
+                                    }.onFailure {
+                                        snackbarHostState.showSnackbar(updateCheckFailedMsg)
+                                    }
+                                }
+                            }
+                        },
+                        testTag = "settings_check_updates_row"
+                    )
+                    if (isAppOwner && appUpdateRepository != null) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        SettingsActionRow(
+                            icon = Icons.Filled.CloudUpload,
+                            title = stringResource(R.string.update_publish_row_title),
+                            subtitle = stringResource(R.string.update_publish_row_subtitle),
+                            tint = LiquidGlass.Aqua,
+                            onClick = {
+                                publishUpdateError = null
+                                showPublishUpdateDialog = true
+                            },
+                            testTag = "settings_publish_update_row"
+                        )
+                    }
+                }
+            }
+
             // 9. About & Sign Out
             item {
                 SettingsSectionHeader(stringResource(R.string.settings_section_about))
@@ -653,6 +729,41 @@ fun SettingsScreen(
             }
         }
     }
+    }
+
+    if (showPublishUpdateDialog && appUpdateRepository != null) {
+        PublishUpdateDialog(
+            currentRelease = latestRelease,
+            isPublishing = isPublishingUpdate,
+            errorMessage = publishUpdateError,
+            onDismiss = {
+                if (!isPublishingUpdate) showPublishUpdateDialog = false
+            },
+            onPublish = { vCode, vName, vTitle, notes, url, mandatory ->
+                isPublishingUpdate = true
+                publishUpdateError = null
+                scope.launch {
+                    val result = appUpdateRepository.publishRelease(
+                        versionCode = vCode,
+                        versionName = vName,
+                        title = vTitle,
+                        releaseNotes = notes,
+                        downloadUrl = url,
+                        mandatory = mandatory,
+                        minSupportedVersionCode = if (mandatory) vCode else 0
+                    )
+                    isPublishingUpdate = false
+                    result.onSuccess {
+                        showPublishUpdateDialog = false
+                        snackbarHostState.showSnackbar(
+                            context.getString(R.string.update_published_toast, vName)
+                        )
+                    }.onFailure { err ->
+                        publishUpdateError = err.localizedMessage ?: "Failed to publish update."
+                    }
+                }
+            }
+        )
     }
 
     if (showLanguageDialog) {
@@ -729,6 +840,7 @@ fun SettingsScreen(
 private fun SecretChatGuideDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RectangleShape,
         icon = {
             Icon(
                 imageVector = Icons.Filled.Lock,
@@ -775,7 +887,7 @@ private fun SecretChatGuideDialog(onDismiss: () -> Unit) {
                     description = stringResource(R.string.about_cmd_delete_desc)
                 )
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RectangleShape,
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -813,7 +925,7 @@ private fun SecretCommandGuideCard(
     description: String
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RectangleShape,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -827,7 +939,7 @@ private fun SecretCommandGuideCard(
                 fontWeight = FontWeight.Bold
             )
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = RectangleShape,
                 color = MaterialTheme.colorScheme.surface
             ) {
                 Text(
@@ -969,6 +1081,7 @@ private fun <T> OptionSelectionDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RectangleShape,
         title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
             Column(
@@ -978,7 +1091,7 @@ private fun <T> OptionSelectionDialog(
                 options.forEach { (value, label) ->
                     Surface(
                         onClick = { onSelect(value) },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RectangleShape,
                         color = if (value == selected) {
                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
                         } else {

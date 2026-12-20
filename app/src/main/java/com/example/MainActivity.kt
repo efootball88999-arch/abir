@@ -100,7 +100,15 @@ import com.example.ui.components.LiquidGlass
 import com.example.ui.components.LiquidGlassNotificationController
 import com.example.ui.components.LiquidGlassNotificationHost
 import com.example.ui.components.MinimizedCallBanner
+import com.example.ui.components.UpdateAvailableDialog
 import com.example.ui.components.liquidGlassSurface
+import com.example.update.AppRelease
+import com.example.update.AppUpdatePreferences
+import com.example.update.AppUpdateRepository
+import com.example.update.isAppOwner
+import com.example.update.isUpdateAvailable
+import com.example.update.isUpdateMandatory
+import com.example.update.openUpdateDownload
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CallScreen
 import com.example.ui.screens.ChatAppearanceScreen
@@ -466,6 +474,46 @@ private fun AuthenticatedBartaApp(
         }
     }
 
+    // Real-time OTA App Update System: detects newly published versions from Firestore /appReleases/latest
+    val appUpdateRepo = remember(uid) {
+        val databaseId = context.getString(R.string.firestore_database_id)
+        AppUpdateRepository(FirebaseFirestore.getInstance(databaseId), Firebase.auth)
+    }
+    val latestRelease by remember(appUpdateRepo) {
+        appUpdateRepo.observeLatestRelease()
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val isOwnerUser = remember(user) { isAppOwner(user) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    val updateNotifDefaultTitle = stringResource(R.string.update_available_title)
+    val updateOpenFailedToast = stringResource(R.string.update_open_url_failed_toast)
+
+    LaunchedEffect(latestRelease?.versionCode, latestRelease?.downloadUrl, latestRelease?.mandatory) {
+        val release = latestRelease ?: return@LaunchedEffect
+        if (!isUpdateAvailable(release, BuildConfig.VERSION_CODE)) return@LaunchedEffect
+        val mandatory = isUpdateMandatory(release, BuildConfig.VERSION_CODE)
+        val dismissedVersion = AppUpdatePreferences.getDismissedVersionCode(context)
+        val lastNotified = AppUpdatePreferences.getLastNotifiedVersionCode(context)
+
+        if (lastNotified < release.versionCode) {
+            AppUpdatePreferences.setLastNotifiedVersionCode(context, release.versionCode)
+            val title = release.title.ifBlank { updateNotifDefaultTitle }
+            LiquidGlassNotificationController.showUpdate(
+                title = title,
+                message = release.releaseNotes.ifBlank { "Version ${release.versionName} is ready to install." },
+                versionLabel = "v${release.versionName}",
+                onTap = { showUpdateDialog = true }
+            )
+            PipNotificationHelper.showUpdateAvailableNotification(
+                context = context,
+                title = title,
+                versionName = release.versionName
+            )
+        }
+        if (mandatory || dismissedVersion < release.versionCode) {
+            showUpdateDialog = true
+        }
+    }
+
     // Active call state is hoisted above NavHost so minimizing keeps WebRTC/audio alive.
     var activeCallId by rememberSaveable { mutableStateOf<String?>(null) }
     var isCallMinimized by rememberSaveable { mutableStateOf(false) }
@@ -733,6 +781,10 @@ private fun AuthenticatedBartaApp(
             composable(BartaRoutes.SETTINGS) {
                 SettingsScreen(
                     viewModel = mainViewModel,
+                    latestRelease = latestRelease,
+                    isAppOwner = isOwnerUser,
+                    appUpdateRepository = appUpdateRepo,
+                    onShowUpdateDialog = { showUpdateDialog = true },
                     onBack = { navController.popBackStack() },
                     onOpenProfile = { navController.navigate(BartaRoutes.PROFILE) },
                     onOpenChatAppearance = { navController.navigate(BartaRoutes.CHAT_APPEARANCE) }
@@ -850,6 +902,33 @@ private fun AuthenticatedBartaApp(
                     }
                 },
                 modifier = Modifier.align(Alignment.TopCenter)
+            )
+        }
+
+        val activeUpdateRelease = latestRelease
+        if (showUpdateDialog && activeUpdateRelease != null &&
+            isUpdateAvailable(activeUpdateRelease, BuildConfig.VERSION_CODE)
+        ) {
+            val mandatory = isUpdateMandatory(activeUpdateRelease, BuildConfig.VERSION_CODE)
+            UpdateAvailableDialog(
+                release = activeUpdateRelease,
+                mandatory = mandatory,
+                onDownloadAndInstall = {
+                    val launched = openUpdateDownload(context, activeUpdateRelease.downloadUrl)
+                    if (!launched) {
+                        android.widget.Toast.makeText(
+                            context,
+                            updateOpenFailedToast,
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                },
+                onLater = {
+                    if (!mandatory) {
+                        AppUpdatePreferences.setDismissedVersionCode(context, activeUpdateRelease.versionCode)
+                        showUpdateDialog = false
+                    }
+                }
             )
         }
     }

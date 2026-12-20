@@ -1,9 +1,9 @@
 <resources>
-    <string name="app_name">PipChat</string>
-    <string name="brand_title_bn">PipChat</string>
+    <string name="app_name">PipTalk</string>
+    <string name="brand_title_bn">PipTalk</string>
 
     <!-- Auth Screen -->
-    <string name="auth_welcome_title">Welcome to PipChat</string>
+    <string name="auth_welcome_title">Welcome to PipTalk</string>
     <string name="auth_welcome_subtitle">Full HD video calls, voice notes, live translation, and real-time messaging with friends</string>
     <string name="auth_privacy_note">Your chats and contacts stay synced safely with your Google account</string>
     <string name="auth_google_sign_in_button">Continue with Google</string>
@@ -34,7 +34,7 @@
     <string name="empty_chats_title">No conversations yet</string>
     <string name="empty_chats_subtitle">Tap below to start a chat or share your handle with friends</string>
     <string name="chat_self_title">My Notes (You)</string>
-    <string name="chat_self_welcome">Welcome! Save important notes, photos, voice notes, or reminders in PipChat.</string>
+    <string name="chat_self_welcome">Welcome! Save important notes, photos, voice notes, or reminders in PipTalk.</string>
     <string name="chat_no_messages_yet">Start a conversation</string>
     <string name="chat_pinned_label">Pinned</string>
     <string name="chat_unpinned_label">Unpinned</string>
@@ -50,7 +50,7 @@
     <string name="chat_cancel_reply_cd">Cancel reply</string>
     <string name="chat_edited_badge">edited</string>
     <string name="chat_deleted_placeholder">This message was deleted</string>
-    <string name="chat_direct_subtitle">PipChat • Real-time chat</string>
+    <string name="chat_direct_subtitle">PipTalk • Real-time chat</string>
     <string name="chat_online_status">Active now</string>
     <string name="profile_active_now">Active now (Online)</string>
     <string name="chat_typing_status">%1$s is typing...</string>
@@ -281,16 +281,16 @@
     <string name="settings_cache_size">App cache: %1$s</string>
     <string name="settings_clear_cache">Clear cache</string>
     <string name="settings_cache_cleared">Cache cleared</string>
-    <string name="settings_app_version">PipChat version 1.0</string>
+    <string name="settings_app_version">PipTalk version 2.1</string>
     <string name="settings_fcm_note">Note: Keep background alerts enabled to receive calls and messages outside the app.</string>
 
     <!-- Notifications -->
     <string name="notif_channel_messages">Messages</string>
     <string name="notif_channel_calls">Incoming Calls</string>
     <string name="notif_channel_bg">Background Connection</string>
-    <string name="notif_bg_title">PipChat is active</string>
+    <string name="notif_bg_title">PipTalk is active</string>
     <string name="notif_bg_body">Listening for incoming calls and messages</string>
-    <string name="notif_test_title">PipChat Notification</string>
+    <string name="notif_test_title">PipTalk Notification</string>
     <string name="notif_test_body">Call and message alerts are working properly!</string>
     <string name="notif_incoming_audio_call">Incoming Audio Call</string>
     <string name="notif_incoming_video_call">Incoming Video Call</string>
@@ -385,4 +385,35 @@
     <string name="about_secret_security_title">Important Security Notes</string>
     <string name="about_secret_security_body">• All messages and files are End-to-End Encrypted.\n• Passwords are never stored in plain text.\n• Only the authorized Chat Owner can change the shared password or delete Secret Chat.\n• Repeated wrong attempts trigger a temporary lockout.\n• Leaving the chat or backgrounding the app locks it automatically.</string>
     <string name="about_secret_close_btn">Got it</string>
+
+    <!-- OTA App Update System -->
+    <string name="settings_section_updates">App Updates</string>
+    <string name="update_current_version_label">Installed: v%1$s (code %2$d)</string>
+    <string name="update_status_up_to_date">Your app is up to date</string>
+    <string name="update_status_available">New update available: v%1$s</string>
+    <string name="update_check_now_title">Check for updates</string>
+    <string name="update_checking_msg">Checking for new version…</string>
+    <string name="update_up_to_date_toast">You already have the latest version (v%1$s)</string>
+    <string name="update_check_failed_toast">Could not check for updates. Please try again.</string>
+    <string name="update_available_title">New Update Available</string>
+    <string name="update_mandatory_badge">Required Update</string>
+    <string name="update_whats_new_label">What\'s new</string>
+    <string name="update_safe_install_note">Opens the official HTTPS download link in your browser so Android can install the new signed version safely.</string>
+    <string name="update_download_install_btn">Download &amp; Install Update</string>
+    <string name="update_later_btn">Later</string>
+    <string name="update_open_url_failed_toast">Could not open the update download link.</string>
+    <string name="update_publish_row_title">Publish new update</string>
+    <string name="update_publish_row_subtitle">Notify all installed devices immediately</string>
+    <string name="update_publish_title">Publish App Update</string>
+    <string name="update_publish_subtitle">All installed phones will detect this new version automatically and show a New Update Available alert.</string>
+    <string name="update_version_code_label">Version code</string>
+    <string name="update_version_name_label">Version name</string>
+    <string name="update_title_field_label">Notification title</string>
+    <string name="update_download_url_label">HTTPS download / release URL</string>
+    <string name="update_url_https_error">URL must start with https://</string>
+    <string name="update_notes_field_label">What\'s new (release notes)</string>
+    <string name="update_mandatory_switch_label">Require users to update</string>
+    <string name="update_publish_btn">Publish</string>
+    <string name="update_published_toast">Update v%1$s published to all devices!</string>
+    <string name="update_notif_body">Version %1$s is ready. Tap to download &amp; install.</string>
 </resources>

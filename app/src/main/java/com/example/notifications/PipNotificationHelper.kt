@@ -147,7 +147,7 @@ object PipNotificationHelper {
 
         val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(senderName.ifBlank { "PipChat" })
+            .setContentTitle(senderName.ifBlank { "PipTalk" })
             .setContentText(messageText.ifBlank { "New message" })
             .setStyle(NotificationCompat.BigTextStyle().bigText(messageText))
             .setAutoCancel(true)
@@ -208,7 +208,7 @@ object PipNotificationHelper {
 
         val builder = NotificationCompat.Builder(context, CHANNEL_CALLS)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(callerName.ifBlank { "PipChat" })
+            .setContentTitle(callerName.ifBlank { "PipTalk" })
             .setContentText(bodyText)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -277,6 +277,44 @@ object PipNotificationHelper {
             .build()
         try {
             NotificationManagerCompat.from(context).notify(TEST_NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    private const val UPDATE_NOTIFICATION_ID = 9050
+
+    fun showUpdateAvailableNotification(
+        context: Context,
+        title: String,
+        versionName: String
+    ) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+        val localized = AppSettingsStore.createLocalizedContext(
+            context,
+            AppSettingsStore.peekLanguageSync(context)
+        )
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            context,
+            UPDATE_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val body = localized.getString(R.string.update_notif_body, versionName)
+        val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title.ifBlank { localized.getString(R.string.update_available_title) })
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(UPDATE_NOTIFICATION_ID, notification)
         } catch (_: SecurityException) {
         }
     }

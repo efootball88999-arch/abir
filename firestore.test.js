@@ -771,3 +771,75 @@ test("Alaap modern features: photoBase64, lastSeenAt, typing/disappearing, voice
   );
 });
 
+test("App releases (OTA): owner-only HTTPS publish, signed-in read only", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const ownerDb = testEnv.authenticatedContext("owner_uid_1", {
+    email: "efootball88999@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const unverifiedOwnerDb = testEnv.authenticatedContext("owner_uid_2", {
+    email: "efootball88999@gmail.com",
+    email_verified: false,
+  }).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  const validRelease = {
+    versionCode: 12,
+    versionName: "2.2",
+    title: "New Update Available",
+    releaseNotes: "Improved Liquid Glass animations and faster chat sync.",
+    downloadUrl: "https://github.com/efootball88999-arch/abir/releases/latest",
+    mandatory: false,
+    minSupportedVersionCode: 11,
+    publishedByUid: "owner_uid_1",
+    updatedAt: now,
+  };
+
+  // Unauthenticated cannot read or write
+  await assertFails(unauthDb.collection("appReleases").doc("latest").get());
+  await assertFails(unauthDb.collection("appReleases").doc("latest").set(validRelease));
+
+  // Non-owner and unverified owner cannot publish
+  await assertFails(aliceDb.collection("appReleases").doc("latest").set({
+    ...validRelease,
+    publishedByUid: ALICE_UID,
+  }));
+  await assertFails(unverifiedOwnerDb.collection("appReleases").doc("latest").set({
+    ...validRelease,
+    publishedByUid: "owner_uid_2",
+  }));
+
+  // Owner cannot publish non-HTTPS URL or extra fields or invalid doc ID
+  await assertFails(ownerDb.collection("appReleases").doc("latest").set({
+    ...validRelease,
+    downloadUrl: "http://example.com/app.apk",
+  }));
+  await assertFails(ownerDb.collection("appReleases").doc("latest").set({
+    ...validRelease,
+    extraField: "nope",
+  }));
+  await assertFails(ownerDb.collection("appReleases").doc("other").set(validRelease));
+
+  // Owner publishes valid release
+  await assertSucceeds(ownerDb.collection("appReleases").doc("latest").set(validRelease));
+
+  // Signed-in users can read 'latest', cannot list or update/delete
+  await assertSucceeds(aliceDb.collection("appReleases").doc("latest").get());
+  await assertFails(aliceDb.collection("appReleases").get());
+  await assertFails(aliceDb.collection("appReleases").doc("latest").update({
+    versionCode: 99,
+    updatedAt: now,
+  }));
+  await assertFails(ownerDb.collection("appReleases").doc("latest").delete());
+
+  // Owner can update existing release
+  await assertSucceeds(ownerDb.collection("appReleases").doc("latest").update({
+    versionCode: 13,
+    versionName: "2.3",
+    updatedAt: now,
+  }));
+});

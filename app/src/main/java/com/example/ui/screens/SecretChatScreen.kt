@@ -94,6 +94,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -441,7 +442,8 @@ fun SecretChatScreen(
                             }
                             DropdownMenu(
                                 expanded = showMoreMenu,
-                                onDismissRequest = { showMoreMenu = false }
+                                onDismissRequest = { showMoreMenu = false },
+                                shape = RectangleShape
                             ) {
                                 DropdownMenuItem(
                                     leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null) },
@@ -718,6 +720,7 @@ fun SecretChatScreen(
     if (showAttachSheet) {
         ModalBottomSheet(
             onDismissRequest = { showAttachSheet = false },
+            shape = RectangleShape,
             containerColor = VaultSurface
         ) {
             Column(
@@ -1091,6 +1094,7 @@ private fun SecretMessageBubble(
     if (showDeleteConfirm && onDelete != null) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
+            shape = RectangleShape,
             title = { Text(stringResource(R.string.secret_delete_title)) },
             text = { Text(stringResource(R.string.secret_delete_confirm)) },
             confirmButton = {
@@ -1119,7 +1123,7 @@ private fun VaultAttachRow(
     Surface(
         onClick = onClick,
         color = VaultBgBottom,
-        shape = RoundedCornerShape(14.dp),
+        shape = RectangleShape,
         border = BorderStroke(1.dp, VaultBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -1151,6 +1155,7 @@ private fun SecretPinChangeDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RectangleShape,
         containerColor = VaultSurface,
         titleContentColor = Color.White,
         textContentColor = VaultMutedText,

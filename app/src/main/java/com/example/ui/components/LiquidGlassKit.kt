@@ -490,7 +490,8 @@ data class LiquidNotificationData(
     val avatarPhotoBase64: String = "",
     val badgeLabel: String = "Now",
     val isAccentAqua: Boolean = false,
-    val chatId: String? = null
+    val chatId: String? = null,
+    val onCustomTap: (() -> Unit)? = null
 )
 
 object LiquidGlassNotificationController {
@@ -519,6 +520,26 @@ object LiquidGlassNotificationController {
                 badgeLabel = "Now",
                 isAccentAqua = isAccentAqua,
                 chatId = chatId
+            )
+        )
+    }
+
+    fun showUpdate(
+        title: String,
+        message: String,
+        versionLabel: String,
+        onTap: () -> Unit
+    ) {
+        show(
+            LiquidNotificationData(
+                id = System.nanoTime(),
+                title = title,
+                message = message,
+                avatarColorHex = "#745AF6",
+                badgeLabel = versionLabel,
+                isAccentAqua = true,
+                chatId = null,
+                onCustomTap = onTap
             )
         )
     }
@@ -593,7 +614,12 @@ fun LiquidGlassNotificationHost(
                 durationMs = durationMs,
                 onTap = {
                     LiquidGlassNotificationController.dismiss(item.id)
-                    item.chatId?.let(onOpenChat)
+                    val customTap = item.onCustomTap
+                    if (customTap != null) {
+                        customTap()
+                    } else {
+                        item.chatId?.let(onOpenChat)
+                    }
                 },
                 onDismiss = {
                     LiquidGlassNotificationController.dismiss(item.id)
