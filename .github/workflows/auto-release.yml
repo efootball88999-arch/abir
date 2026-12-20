@@ -136,7 +136,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .ci-keystore/debug.keystore
-          key: piptalk-signing-keystore-v1
+          key: pipvoice-signing-keystore-v1
 
       - name: Prepare signing keystore & .env config
         id: keystore_prepare
@@ -171,7 +171,7 @@ jobs:
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000 \
-              -dname "CN=PipTalk,O=PipTalk,C=US"
+              -dname "CN=PipVoice,O=PipVoice,C=US"
             cp debug.keystore .ci-keystore/debug.keystore
             base64 -w 0 debug.keystore > .ci-keystore/debug-keystore-base64.txt
             SAVE_CACHE="true"
@@ -210,7 +210,7 @@ jobs:
           echo "- **SHA-256:** \`$ACTUAL_SHA256_COLON\`" >> "$GITHUB_STEP_SUMMARY"
           if [ "$KS_SOURCE" = "cache" ]; then
             echo "" >> "$GITHUB_STEP_SUMMARY"
-            echo "> Note: Add the SHA-1 & SHA-256 above in **Firebase Console → Project Settings → Your apps (\`com.aistudio.piptalk.k9m4v\`) → Add fingerprint** so Google Sign-In works in the GitHub-built APK. For permanent storage beyond cache expiration, save \`debug-keystore-base64.txt\` in GitHub secret **\`DEBUG_KEYSTORE_BASE64\`**." >> "$GITHUB_STEP_SUMMARY"
+            echo "> Note: Add the SHA-1 & SHA-256 above in **Firebase Console → Project Settings → Your apps (\`com.aistudio.pipvoice.m7x2q\`) → Add fingerprint** so Google Sign-In works in the GitHub-built APK. For permanent storage beyond cache expiration, save \`debug-keystore-base64.txt\` in GitHub secret **\`DEBUG_KEYSTORE_BASE64\`**." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Save newly generated signing keystore to cache
@@ -218,7 +218,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .ci-keystore/debug.keystore
-          key: piptalk-signing-keystore-v1
+          key: pipvoice-signing-keystore-v1
 
       - name: Upload keystore backup artifact (private repo only)
         if: steps.keystore_prepare.outputs.upload_backup == 'true' && github.event.repository.private == true
@@ -240,8 +240,8 @@ jobs:
             exit 1
           fi
           APP_TAG="v${VERSION_NAME}-b${VERSION_CODE}"
-          RELEASE_TITLE="PipTalk v${VERSION_NAME} (Build ${VERSION_CODE})"
-          APK_NAME="PipTalk-v${VERSION_NAME}-b${VERSION_CODE}.apk"
+          RELEASE_TITLE="PipVoice v${VERSION_NAME} (Build ${VERSION_CODE})"
+          APK_NAME="PipVoice-v${VERSION_NAME}-b${VERSION_CODE}.apk"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "tag=$APP_TAG" >> "$GITHUB_OUTPUT"
@@ -260,20 +260,37 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8" \
             --stacktrace
           mkdir -p dist
+          UNSIGNED_APK="dist/app-unsigned.apk"
+          ALIGNED_APK="dist/app-aligned.apk"
           APK_PATH="dist/${{ steps.app_version.outputs.apk_name }}"
-          cp app/build/outputs/apk/debug/app-debug.apk "$APK_PATH"
+          cp app/build/outputs/apk/debug/app-debug.apk "$UNSIGNED_APK"
 
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           BUILD_TOOLS_DIR=$(ls -1 "$SDK_ROOT/build-tools" | sort -V | tail -n 1)
+          ZIPALIGN="$SDK_ROOT/build-tools/$BUILD_TOOLS_DIR/zipalign"
           APKSIGNER="$SDK_ROOT/build-tools/$BUILD_TOOLS_DIR/apksigner"
-          "$APKSIGNER" verify --print-certs "$APK_PATH"
+
+          "$ZIPALIGN" -p -f 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+          "$APKSIGNER" sign \
+            --ks debug.keystore \
+            --ks-pass pass:android \
+            --ks-key-alias androiddebugkey \
+            --key-pass pass:android \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$APK_PATH" \
+            "$ALIGNED_APK"
+          rm -f "$UNSIGNED_APK" "$ALIGNED_APK" "${APK_PATH}.idsig"
+
+          "$APKSIGNER" verify --verbose --print-certs "$APK_PATH"
           APK_SHA1=$("$APKSIGNER" verify --print-certs "$APK_PATH" | grep -m 1 "SHA-1 digest" | awk '{print toupper($NF)}' | sed 's/../&:/g;s/:$//')
           APK_SIZE=$(du -h "$APK_PATH" | awk '{print $1}')
           APK_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
           echo "apk_size=$APK_SIZE" >> "$GITHUB_OUTPUT"
           echo "apk_sha1=$APK_SHA1" >> "$GITHUB_OUTPUT"
           echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
-          echo "Verified APK: $APK_PATH ($APK_SIZE, SHA-1: $APK_SHA1)"
+          echo "Verified V1+V2+V3 APK: $APK_PATH ($APK_SIZE, SHA-1: $APK_SHA1)"
 
       - name: Publish APK to GitHub Releases
         shell: bash
@@ -288,12 +305,12 @@ jobs:
           cat > release_notes.md <<EOF
           ## $TITLE
 
-          Download **${{ steps.app_version.outputs.apk_name }}** (${{ steps.apk_build.outputs.apk_size }}) below and install it on your Android device to update PipTalk.
+          Download **${{ steps.app_version.outputs.apk_name }}** (${{ steps.apk_build.outputs.apk_size }}) below and install it on your Android device to update PipVoice.
 
           - **SHA-1:** \`${{ steps.apk_build.outputs.apk_sha1 }}\`
           - **SHA-256:** \`${{ steps.apk_build.outputs.apk_sha256 }}\`
 
-          > **First-time switch note:** If you previously installed PipTalk from a different build source (e.g., AI Studio preview) and see "App not installed", uninstall that old copy once and install this APK. All future GitHub releases will install cleanly over it.
+          > **First-time switch note:** If you previously installed PipVoice from a different build source (e.g., AI Studio preview) and see "App not installed", uninstall that old copy once and install this APK. All future GitHub releases will install cleanly over it.
 
           ### Latest change
           $COMMIT_MSG

@@ -33,7 +33,7 @@ class ActiveCallService : Service() {
         }
 
         val callId = intent?.getStringExtra(EXTRA_CALL_ID).orEmpty()
-        val peerName = intent?.getStringExtra(EXTRA_PEER_NAME).orEmpty().ifBlank { "PipTalk" }
+        val peerName = intent?.getStringExtra(EXTRA_PEER_NAME).orEmpty().ifBlank { "PipVoice" }
         val isVideo = intent?.getBooleanExtra(EXTRA_IS_VIDEO, false) == true
 
         val notification = buildNotification(callId, peerName, isVideo)

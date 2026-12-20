@@ -1,9 +1,9 @@
 <resources>
-    <string name="app_name">PipTalk</string>
-    <string name="brand_title_bn">PipTalk</string>
+    <string name="app_name">PipVoice</string>
+    <string name="brand_title_bn">PipVoice</string>
 
     <!-- Auth Screen -->
-    <string name="auth_welcome_title">PipTalk-এ স্বাগতম</string>
+    <string name="auth_welcome_title">PipVoice-এ স্বাগতম</string>
     <string name="auth_welcome_subtitle">প্রিয়জন ও বন্ধুদের সাথে ফুল এইচডি ভিডিও কল, ভয়েস ও রিয়েল-টাইম মেসেজিং</string>
     <string name="auth_privacy_note">আপনার চ্যাট ও পরিচিতি আপনার গুগল অ্যাকাউন্টে সুরক্ষিত থাকে</string>
     <string name="auth_google_sign_in_button">গুগল দিয়ে সাইন ইন করুন</string>
@@ -34,7 +34,7 @@
     <string name="empty_chats_title">এখনও কোনো কথোপকথন নেই</string>
     <string name="empty_chats_subtitle">নতুন চ্যাট শুরু করতে নিচের বোতামে ট্যাপ করুন বা আপনার হ্যান্ডেল বন্ধুদের দিন</string>
     <string name="chat_self_title">নিজের নোটস (আপনি)</string>
-    <string name="chat_self_welcome">স্বাগতম! PipTalk-এ আপনার গুরুত্বপূর্ণ নোট, ছবি, ভয়েস বা রিমাইন্ডার সংরক্ষণ করুন।</string>
+    <string name="chat_self_welcome">স্বাগতম! PipVoice-এ আপনার গুরুত্বপূর্ণ নোট, ছবি, ভয়েস বা রিমাইন্ডার সংরক্ষণ করুন।</string>
     <string name="chat_no_messages_yet">কথোপকথন শুরু করুন</string>
     <string name="chat_pinned_label">পিন করা হয়েছে</string>
     <string name="chat_unpinned_label">পিন সরানো হয়েছে</string>
@@ -50,7 +50,7 @@
     <string name="chat_cancel_reply_cd">উত্তর বাতিল করুন</string>
     <string name="chat_edited_badge">সম্পাদিত</string>
     <string name="chat_deleted_placeholder">এই মেসেজটি মুছে ফেলা হয়েছে</string>
-    <string name="chat_direct_subtitle">PipTalk • রিয়েল-টাইম চ্যাট</string>
+    <string name="chat_direct_subtitle">PipVoice • রিয়েল-টাইম চ্যাট</string>
     <string name="chat_online_status">Active now</string>
     <string name="profile_active_now">সক্রিয় আছেন (অনলাইন)</string>
     <string name="chat_typing_status">%1$s টাইপ করছেন...</string>
@@ -281,16 +281,16 @@
     <string name="settings_cache_size">অ্যাপ ক্যাশ: %1$s</string>
     <string name="settings_clear_cache">ক্যাশ পরিষ্কার করুন</string>
     <string name="settings_cache_cleared">ক্যাশ পরিষ্কার করা হয়েছে</string>
-    <string name="settings_app_version">PipTalk ভার্সন 2.1</string>
+    <string name="settings_app_version">PipVoice ভার্সন 2.2</string>
     <string name="settings_fcm_note">দ্রষ্টব্য: ফোন রিস্টার্ট বা অ্যাপ পুরোপুরি ফোর্স-ক্লোজ করার পর রিয়েল-টাইম সার্ভার পুশ পেতে ব্যাকগ্রাউন্ড সেবা চালু রাখুন।</string>
 
     <!-- Notifications -->
     <string name="notif_channel_messages">মেসেজ নোটিফিকেশন</string>
     <string name="notif_channel_calls">কল অ্যালার্ট</string>
     <string name="notif_channel_bg">ব্যাকগ্রাউন্ড সংযোগ</string>
-    <string name="notif_bg_title">PipTalk চালু আছে</string>
+    <string name="notif_bg_title">PipVoice চালু আছে</string>
     <string name="notif_bg_body">নতুন কল ও মেসেজের জন্য অপেক্ষা করছে</string>
-    <string name="notif_test_title">PipTalk নোটিফিকেশন</string>
+    <string name="notif_test_title">PipVoice নোটিফিকেশন</string>
     <string name="notif_test_body">আপনার কল ও মেসেজ নোটিফিকেশন সঠিকভাবে কাজ করছে!</string>
     <string name="notif_incoming_audio_call">Incoming Audio Call</string>
     <string name="notif_incoming_video_call">Incoming Video Call</string>

@@ -243,7 +243,7 @@ fun HomeTabsScreen(
                             selectedTab == 1 -> "People"
                             selectedTab == 2 -> "Stories"
                             selectedTab == 3 -> "Menu"
-                            else -> "PipTalk"
+                            else -> "PipVoice"
                         },
                         isBrandHome = selectedTab == 0 && !showCallsSubScreen,
                         showBack = showCallsSubScreen,

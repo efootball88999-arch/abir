@@ -147,7 +147,7 @@ object PipNotificationHelper {
 
         val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(senderName.ifBlank { "PipTalk" })
+            .setContentTitle(senderName.ifBlank { "PipVoice" })
             .setContentText(messageText.ifBlank { "New message" })
             .setStyle(NotificationCompat.BigTextStyle().bigText(messageText))
             .setAutoCancel(true)
@@ -208,7 +208,7 @@ object PipNotificationHelper {
 
         val builder = NotificationCompat.Builder(context, CHANNEL_CALLS)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(callerName.ifBlank { "PipTalk" })
+            .setContentTitle(callerName.ifBlank { "PipVoice" })
             .setContentText(bodyText)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)

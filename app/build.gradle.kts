@@ -13,11 +13,11 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.piptalk.k9m4v"
+    applicationId = "com.aistudio.pipvoice.m7x2q"
     minSdk = 24
     targetSdk = 37
-    versionCode = 11
-    versionName = "2.1"
+    versionCode = 12
+    versionName = "2.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

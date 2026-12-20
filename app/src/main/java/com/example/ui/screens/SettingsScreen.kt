@@ -224,7 +224,7 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         BartaAvatar(
-                            name = profile?.displayName.orEmpty().ifBlank { "PipTalk" },
+                            name = profile?.displayName.orEmpty().ifBlank { "PipVoice" },
                             colorHex = profile?.avatarColorHex.orEmpty().ifBlank { "#4F46E5" },
                             photoBase64 = profile?.photoBase64.orEmpty(),
                             isOnline = settings.showOnlineStatus,
@@ -450,7 +450,7 @@ fun SettingsScreen(
                         subtitle = null,
                         onClick = {
                             LiquidGlassNotificationController.showMessage(
-                                title = "PipTalk",
+                                title = "PipVoice",
                                 message = "✨ Liquid Glass notification animation is active!",
                                 avatarColorHex = "#745AF6",
                                 isAccentAqua = false
@@ -471,7 +471,7 @@ fun SettingsScreen(
                         subtitle = "See the animated glass banner, shimmer & glow",
                         onClick = {
                             LiquidGlassNotificationController.showMessage(
-                                title = profile?.displayName?.ifBlank { "PipTalk" } ?: "PipTalk",
+                                title = profile?.displayName?.ifBlank { "PipVoice" } ?: "PipVoice",
                                 message = "Hey! This is your new Liquid Glass animated notification.",
                                 avatarColorHex = profile?.avatarColorHex?.ifBlank { "#4CCDC1" } ?: "#4CCDC1",
                                 avatarPhotoBase64 = profile?.photoBase64.orEmpty(),

@@ -1,9 +1,9 @@
 <resources>
-    <string name="app_name">PipTalk</string>
-    <string name="brand_title_bn">PipTalk</string>
+    <string name="app_name">PipVoice</string>
+    <string name="brand_title_bn">PipVoice</string>
 
     <!-- Auth Screen -->
-    <string name="auth_welcome_title">Welcome to PipTalk</string>
+    <string name="auth_welcome_title">Welcome to PipVoice</string>
     <string name="auth_welcome_subtitle">Full HD video calls, voice notes, live translation, and real-time messaging with friends</string>
     <string name="auth_privacy_note">Your chats and contacts stay synced safely with your Google account</string>
     <string name="auth_google_sign_in_button">Continue with Google</string>
@@ -34,7 +34,7 @@
     <string name="empty_chats_title">No conversations yet</string>
     <string name="empty_chats_subtitle">Tap below to start a chat or share your handle with friends</string>
     <string name="chat_self_title">My Notes (You)</string>
-    <string name="chat_self_welcome">Welcome! Save important notes, photos, voice notes, or reminders in PipTalk.</string>
+    <string name="chat_self_welcome">Welcome! Save important notes, photos, voice notes, or reminders in PipVoice.</string>
     <string name="chat_no_messages_yet">Start a conversation</string>
     <string name="chat_pinned_label">Pinned</string>
     <string name="chat_unpinned_label">Unpinned</string>
@@ -50,7 +50,7 @@
     <string name="chat_cancel_reply_cd">Cancel reply</string>
     <string name="chat_edited_badge">edited</string>
     <string name="chat_deleted_placeholder">This message was deleted</string>
-    <string name="chat_direct_subtitle">PipTalk • Real-time chat</string>
+    <string name="chat_direct_subtitle">PipVoice • Real-time chat</string>
     <string name="chat_online_status">Active now</string>
     <string name="profile_active_now">Active now (Online)</string>
     <string name="chat_typing_status">%1$s is typing...</string>
@@ -281,16 +281,16 @@
     <string name="settings_cache_size">App cache: %1$s</string>
     <string name="settings_clear_cache">Clear cache</string>
     <string name="settings_cache_cleared">Cache cleared</string>
-    <string name="settings_app_version">PipTalk version 2.1</string>
+    <string name="settings_app_version">PipVoice version 2.2</string>
     <string name="settings_fcm_note">Note: Keep background alerts enabled to receive calls and messages outside the app.</string>
 
     <!-- Notifications -->
     <string name="notif_channel_messages">Messages</string>
     <string name="notif_channel_calls">Incoming Calls</string>
     <string name="notif_channel_bg">Background Connection</string>
-    <string name="notif_bg_title">PipTalk is active</string>
+    <string name="notif_bg_title">PipVoice is active</string>
     <string name="notif_bg_body">Listening for incoming calls and messages</string>
-    <string name="notif_test_title">PipTalk Notification</string>
+    <string name="notif_test_title">PipVoice Notification</string>
     <string name="notif_test_body">Call and message alerts are working properly!</string>
     <string name="notif_incoming_audio_call">Incoming Audio Call</string>
     <string name="notif_incoming_video_call">Incoming Video Call</string>
