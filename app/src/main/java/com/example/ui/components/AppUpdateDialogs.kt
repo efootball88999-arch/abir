@@ -60,39 +60,26 @@ fun UpdateAvailableDialog(
     onDownloadAndInstall: () -> Unit,
     onLater: () -> Unit
 ) {
-    AlertDialog(
+    LiquidGlassDialog(
         onDismissRequest = { if (!mandatory) onLater() },
-        shape = RectangleShape,
         properties = DialogProperties(
             dismissOnBackPress = !mandatory,
             dismissOnClickOutside = !mandatory
         ),
         icon = {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(LiquidGlass.Violet, LiquidGlass.Aqua)
-                        )
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.SystemUpdate,
-                    contentDescription = stringResource(R.string.update_available_title),
-                    tint = Color.White,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
+            Icon(
+                imageVector = Icons.Filled.SystemUpdate,
+                contentDescription = stringResource(R.string.update_available_title),
+                tint = LiquidGlass.Violet,
+                modifier = Modifier.size(28.dp)
+            )
         },
         title = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 if (mandatory) {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RectangleShape
+                        shape = LiquidGlass.PillShape
                     ) {
                         Text(
                             text = stringResource(R.string.update_mandatory_badge),
@@ -119,23 +106,15 @@ fun UpdateAvailableDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Version comparison pill
-                Surface(
-                    shape = RectangleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                LiquidGlassInsetBox {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.bodyMedium
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Icon(
@@ -163,15 +142,13 @@ fun UpdateAvailableDialog(
                     )
                     Text(
                         text = release.releaseNotes,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = MaterialTheme.typography.bodyMedium
                     )
                 }
 
                 Text(
                     text = stringResource(R.string.update_safe_install_note),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.labelSmall
                 )
             }
         },
@@ -231,9 +208,8 @@ fun PublishUpdateDialog(
         versionName.isNotBlank() &&
         urlValid
 
-    AlertDialog(
+    LiquidGlassDialog(
         onDismissRequest = { if (!isPublishing) onDismiss() },
-        shape = RectangleShape,
         icon = {
             Icon(
                 imageVector = Icons.Filled.CloudUpload,

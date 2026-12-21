@@ -92,6 +92,8 @@ import com.example.ui.components.parseColorSafe
 import com.example.ui.theme.AppAccentStyle
 import com.example.ui.theme.AppAppearanceStore
 import com.example.ui.theme.AppThemeMode
+import com.example.status.StatusItem
+import com.example.status.StatusPalette
 import com.example.ui.theme.LocalBartaColors
 import com.example.viewmodel.MainEvent
 import com.example.viewmodel.MainViewModel
@@ -120,7 +122,9 @@ private val BIO_PRESETS = listOf(
 @Composable
 fun ProfileScreen(
     viewModel: MainViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    highlightedStatuses: List<StatusItem> = emptyList(),
+    onOpenHighlight: (List<StatusItem>, Int) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -435,6 +439,56 @@ fun ProfileScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFF059669)
                             )
+                        }
+                    }
+
+                    if (highlightedStatuses.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Status Highlights",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                highlightedStatuses.forEachIndexed { idx, st ->
+                                    val grad = StatusPalette.byId(st.gradientId)
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .clickable { onOpenHighlight(highlightedStatuses, idx) }
+                                            .testTag("profile_highlight_${st.id}")
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(62.dp)
+                                                .clip(CircleShape)
+                                                .background(Brush.linearGradient(listOf(grad.startColor, grad.endColor)))
+                                                .border(2.dp, Color.White, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = st.effectiveCaption().take(2).ifBlank { "★" },
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        Text(
+                                            text = st.effectiveCaption().take(10).ifBlank { st.typeEnum().label },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 

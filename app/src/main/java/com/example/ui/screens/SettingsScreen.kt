@@ -1,10 +1,12 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -126,7 +128,10 @@ import com.google.firebase.firestore.FirebaseFirestore
 import androidx.compose.ui.graphics.RectangleShape
 import com.example.ui.components.LiquidGlass
 import com.example.ui.components.LiquidGlassBackdrop
+import com.example.ui.components.LiquidGlassDialog
+import com.example.ui.components.LiquidGlassInsetBox
 import com.example.ui.components.LiquidGlassNotificationController
+import com.example.ui.components.LiquidGlassOptionRow
 import com.example.ui.components.PublishUpdateDialog
 import com.example.ui.components.liquidGlassSurface
 import com.example.ui.theme.AppAccentStyle
@@ -156,6 +161,7 @@ fun SettingsScreen(
     onOpenReactionSettings: () -> Unit = {},
     onOpenChatAlertAnimation: () -> Unit = {},
     onOpenPrivacySecurity: () -> Unit = {},
+    onOpenStatusSettings: () -> Unit = {},
     onOpenBlockedUsers: () -> Unit = {},
     onOpenDevices: () -> Unit = {}
 ) {
@@ -206,12 +212,58 @@ fun SettingsScreen(
     val updateCheckFailedMsg = stringResource(R.string.update_check_failed_toast)
     val updateCheckingMsg = stringResource(R.string.update_checking_msg)
 
+    var pendingPermAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var permissionPromptInfo by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasNotifPermission = granted
-        if (granted && settings.backgroundServiceEnabled) {
-            PipChatMonitorService.startIfAllowed(context)
+        if (granted) {
+            pendingPermAction?.invoke()
+            if (settings.backgroundServiceEnabled) {
+                PipChatMonitorService.startIfAllowed(context)
+            }
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar("Notification permission is needed to enable this alert.")
+            }
+        }
+        pendingPermAction = null
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            pendingPermAction?.invoke()
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar("Microphone permission is required for Live Voice Translate.")
+            }
+        }
+        pendingPermAction = null
+    }
+
+    fun requestOrEnableNotifPermission(title: String, reason: String, onAllowed: () -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || hasNotifPermission) {
+            onAllowed()
+        } else {
+            pendingPermAction = onAllowed
+            permissionPromptInfo = Triple(title, reason, Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    fun requestOrEnableMicPermission(title: String, reason: String, onAllowed: () -> Unit) {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            onAllowed()
+        } else {
+            pendingPermAction = onAllowed
+            permissionPromptInfo = Triple(title, reason, Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -330,6 +382,14 @@ fun SettingsScreen(
                         subtitle = "View active logins & sign out remote sessions",
                         onClick = onOpenDevices,
                         testTag = "settings_devices_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.Filled.AutoAwesome,
+                        title = "My Status Settings",
+                        subtitle = "Privacy, read receipts, quality, archive, screenshot guard & muted users",
+                        onClick = onOpenStatusSettings,
+                        testTag = "settings_status_settings_row"
                     )
                 }
             }
@@ -523,7 +583,16 @@ fun SettingsScreen(
                         subtitle = stringResource(R.string.settings_msg_notifications_desc),
                         checked = settings.notificationsEnabled,
                         onCheckedChange = { checked ->
-                            AppSettingsStore.update(context) { it.copy(notificationsEnabled = checked) }
+                            if (checked) {
+                                requestOrEnableNotifPermission(
+                                    title = "Enable Message Notifications",
+                                    reason = "Allow notification permission so PipVoice can alert you when new messages arrive."
+                                ) {
+                                    AppSettingsStore.update(context) { it.copy(notificationsEnabled = true) }
+                                }
+                            } else {
+                                AppSettingsStore.update(context) { it.copy(notificationsEnabled = false) }
+                            }
                         },
                         testTag = "settings_msg_notif_switch"
                     )
@@ -534,7 +603,16 @@ fun SettingsScreen(
                         subtitle = stringResource(R.string.settings_call_notifications_desc),
                         checked = settings.callAlertsEnabled,
                         onCheckedChange = { checked ->
-                            AppSettingsStore.update(context) { it.copy(callAlertsEnabled = checked) }
+                            if (checked) {
+                                requestOrEnableNotifPermission(
+                                    title = "Enable Call Alerts",
+                                    reason = "Allow notification permission so incoming audio and video calls can ring properly."
+                                ) {
+                                    AppSettingsStore.update(context) { it.copy(callAlertsEnabled = true) }
+                                }
+                            } else {
+                                AppSettingsStore.update(context) { it.copy(callAlertsEnabled = false) }
+                            }
                         },
                         testTag = "settings_call_notif_switch"
                     )
@@ -556,14 +634,16 @@ fun SettingsScreen(
                         subtitle = "Off by default so 'PipVoice is active' does not stay in your notification bar",
                         checked = settings.backgroundServiceEnabled,
                         onCheckedChange = { checked ->
-                            AppSettingsStore.update(context) { it.copy(backgroundServiceEnabled = checked) }
                             if (checked) {
-                                if (!hasNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
+                                requestOrEnableNotifPermission(
+                                    title = "Enable Background Alerts",
+                                    reason = "Enabling this shows a persistent status indicator and needs notification permission."
+                                ) {
+                                    AppSettingsStore.update(context) { it.copy(backgroundServiceEnabled = true) }
                                     PipChatMonitorService.startIfAllowed(context)
                                 }
                             } else {
+                                AppSettingsStore.update(context) { it.copy(backgroundServiceEnabled = false) }
                                 PipChatMonitorService.stop(context)
                                 PipNotificationHelper.cancelBackgroundNotification(context)
                             }
@@ -642,7 +722,16 @@ fun SettingsScreen(
                         subtitle = stringResource(R.string.settings_live_translate_desc),
                         checked = settings.liveTranslateEnabled,
                         onCheckedChange = { checked ->
-                            AppSettingsStore.update(context) { it.copy(liveTranslateEnabled = checked) }
+                            if (checked) {
+                                requestOrEnableMicPermission(
+                                    title = "Microphone Permission",
+                                    reason = "Live Voice Translate needs microphone access to recognize speech during calls."
+                                ) {
+                                    AppSettingsStore.update(context) { it.copy(liveTranslateEnabled = true) }
+                                }
+                            } else {
+                                AppSettingsStore.update(context) { it.copy(liveTranslateEnabled = false) }
+                            }
                         },
                         testTag = "settings_live_translate_switch"
                     )
@@ -1165,13 +1254,56 @@ fun SettingsScreen(
             onDismiss = { showDeleteAccountDialog = false }
         )
     }
+
+    permissionPromptInfo?.let { (pTitle, pReason, pManifest) ->
+        LiquidGlassDialog(
+            onDismissRequest = {
+                permissionPromptInfo = null
+                pendingPermAction = null
+            },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.Security,
+                    contentDescription = null,
+                    tint = LiquidGlass.Violet
+                )
+            },
+            title = { Text(pTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(text = pReason, style = MaterialTheme.typography.bodyMedium)
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        permissionPromptInfo = null
+                        if (pManifest == Manifest.permission.POST_NOTIFICATIONS) {
+                            notifPermissionLauncher.launch(pManifest)
+                        } else if (pManifest == Manifest.permission.RECORD_AUDIO) {
+                            micPermissionLauncher.launch(pManifest)
+                        }
+                    }
+                ) {
+                    Text("Allow Permission", fontWeight = FontWeight.Bold, color = LiquidGlass.Violet)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        permissionPromptInfo = null
+                        pendingPermAction = null
+                    }
+                ) {
+                    Text(stringResource(R.string.cancel_button))
+                }
+            }
+        )
+    }
 }
 
 @Composable
 private fun SecretChatGuideDialog(onDismiss: () -> Unit) {
-    AlertDialog(
+    LiquidGlassDialog(
         onDismissRequest = onDismiss,
-        shape = RectangleShape,
         icon = {
             Icon(
                 imageVector = Icons.Filled.Lock,
@@ -1182,6 +1314,7 @@ private fun SecretChatGuideDialog(onDismiss: () -> Unit) {
         title = {
             Text(
                 text = stringResource(R.string.about_secret_guide_title),
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
         },
@@ -1194,8 +1327,7 @@ private fun SecretChatGuideDialog(onDismiss: () -> Unit) {
             ) {
                 Text(
                     text = stringResource(R.string.about_secret_intro),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.bodySmall
                 )
                 SecretCommandGuideCard(
                     title = stringResource(R.string.about_cmd_setup_title),
@@ -1217,33 +1349,24 @@ private fun SecretChatGuideDialog(onDismiss: () -> Unit) {
                     example = "(4826) DELETE",
                     description = stringResource(R.string.about_cmd_delete_desc)
                 )
-                Surface(
-                    shape = RectangleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.about_secret_security_title),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Text(
-                            text = stringResource(R.string.about_secret_security_body),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
+                LiquidGlassInsetBox {
+                    Text(
+                        text = stringResource(R.string.about_secret_security_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(R.string.about_secret_security_body),
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.about_secret_close_btn))
+                Text(stringResource(R.string.about_secret_close_btn), fontWeight = FontWeight.Bold)
             }
         }
     )
@@ -1255,23 +1378,17 @@ private fun SecretCommandGuideCard(
     example: String,
     description: String
 ) {
-    Surface(
-        shape = RectangleShape,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+    LiquidGlassInsetBox {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
             )
             Surface(
-                shape = RectangleShape,
-                color = MaterialTheme.colorScheme.surface
+                shape = LiquidGlass.SmallShape,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
             ) {
                 Text(
                     text = example,
@@ -1284,8 +1401,7 @@ private fun SecretCommandGuideCard(
             }
             Text(
                 text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.bodySmall
             )
         }
     }
@@ -1410,35 +1526,20 @@ internal fun <T> OptionSelectionDialog(
     onSelect: (T) -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    LiquidGlassDialog(
         onDismissRequest = onDismiss,
-        shape = RectangleShape,
-        title = { Text(title, fontWeight = FontWeight.Bold) },
+        title = { Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) },
         text = {
             Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.verticalScroll(rememberScrollState())
             ) {
                 options.forEach { (value, label) ->
-                    Surface(
-                        onClick = { onSelect(value) },
-                        shape = RectangleShape,
-                        color = if (value == selected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                        } else {
-                            Color.Transparent
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                        ) {
-                            RadioButton(selected = value == selected, onClick = { onSelect(value) })
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(text = label, style = MaterialTheme.typography.bodyLarge)
-                        }
-                    }
+                    LiquidGlassOptionRow<T>(
+                        label = label,
+                        selected = value == selected,
+                        onClick = { onSelect(value) }
+                    )
                 }
             }
         },

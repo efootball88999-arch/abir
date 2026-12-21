@@ -125,6 +125,11 @@ import com.example.ui.components.PipSearchPill
 import com.example.ui.components.PipStoryAvatarItem
 import com.example.ui.components.iridescentGlassBrush
 import com.example.ui.components.liquidGlassSurface
+import com.example.status.StatusItem
+import com.example.status.StatusMediaType
+import com.example.status.StatusRepository
+import com.example.status.StatusSettingsStore
+import com.example.ui.components.LiquidGlassDialog
 import com.example.ui.components.StarredMessagesDialog
 import com.example.ui.components.StatusViewerDialog
 import com.example.ui.components.formatTimestampClock
@@ -132,6 +137,14 @@ import com.example.ui.theme.LocalBartaColors
 import com.example.viewmodel.ChatFilter
 import com.example.viewmodel.MainEvent
 import com.example.viewmodel.MainViewModel
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.TextFields
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -144,7 +157,11 @@ fun HomeTabsScreen(
     onOpenCall: (String) -> Unit,
     onOpenProfile: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenChatAppearance: () -> Unit = {}
+    onOpenChatAppearance: () -> Unit = {},
+    statusRepository: StatusRepository? = null,
+    onOpenStatusCreator: (StatusMediaType) -> Unit = {},
+    onOpenStatusViewer: (List<StatusItem>, Int) -> Unit = { _, _ -> },
+    onOpenStatusSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -217,6 +234,13 @@ fun HomeTabsScreen(
     val contactsList = (contactsState as? UiState.Success)?.data.orEmpty()
     val chatsList = (chatsState as? UiState.Success)?.data.orEmpty()
     val statusesList = (statusesState as? UiState.Success)?.data.orEmpty()
+    val statusConfig by StatusSettingsStore.config.collectAsStateWithLifecycle()
+    val richStatuses by remember(currentUserId, statusRepository) {
+        statusRepository?.observeStatuses(currentUserId) ?: kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val activeRichStatuses = remember(richStatuses) {
+        richStatuses.filter { !it.isArchived && !it.isExpired() }
+    }
 
     PipChatBackdrop(isDark = isDark) {
         Scaffold(
@@ -252,7 +276,10 @@ fun HomeTabsScreen(
                         showBack = showCallsSubScreen,
                         isDark = isDark,
                         onBack = { showCallsSubScreen = false },
-                        onCameraClick = { showCreateStatusDialog = true },
+                        onCameraClick = {
+                            if (statusRepository != null) onOpenStatusCreator(StatusMediaType.PHOTO)
+                            else showCreateStatusDialog = true
+                        },
                         onComposeClick = {
                             if (selectedTab == 1) showAddContactDialog = true
                             else showNewChatSheet = true
@@ -286,10 +313,18 @@ fun HomeTabsScreen(
                                 chatFilter = chatFilter,
                                 onFilterChange = viewModel::updateChatFilter,
                                 isDark = isDark,
-                                onCreateStory = { showCreateStatusDialog = true },
+                                onCreateStory = {
+                                    if (statusRepository != null) onOpenStatusCreator(StatusMediaType.TEXT)
+                                    else showCreateStatusDialog = true
+                                },
                                 onViewStatus = { status ->
-                                    viewingStatus = status
-                                    viewModel.markStatusViewed(status)
+                                    val richIdx = activeRichStatuses.indexOfFirst { it.id == status.id }
+                                    if (statusRepository != null && richIdx >= 0) {
+                                        onOpenStatusViewer(activeRichStatuses, richIdx)
+                                    } else {
+                                        viewingStatus = status
+                                        viewModel.markStatusViewed(status)
+                                    }
                                 },
                                 onContactStoryClick = { contact ->
                                     viewModel.startChatWithContact(contact, selfTitle)
@@ -307,17 +342,28 @@ fun HomeTabsScreen(
                                 onToggleFavorite = viewModel::toggleFavoriteContact,
                                 onDeleteContact = viewModel::deleteContact
                             )
-                            selectedTab == 2 -> UpdatesTabContent(
+                            selectedTab == 2 -> RichUpdatesTabContent(
                                 currentUserId = currentUserId,
                                 myProfile = myProfile,
-                                statusesState = statusesState,
+                                richStatuses = activeRichStatuses,
+                                mutedUserIds = statusConfig.mutedUserIds,
                                 isDark = isDark,
-                                onAddStatus = { showCreateStatusDialog = true },
-                                onViewStatus = { status ->
-                                    viewingStatus = status
-                                    viewModel.markStatusViewed(status)
+                                onCreateWithMode = { mode ->
+                                    if (statusRepository != null) onOpenStatusCreator(mode)
+                                    else showCreateStatusDialog = true
                                 },
-                                onDeleteStatus = viewModel::deleteStatus
+                                onOpenStatusSettings = onOpenStatusSettings,
+                                onViewStatusList = { list, idx ->
+                                    onOpenStatusViewer(list, idx)
+                                },
+                                onBatchDelete = { ids ->
+                                    val repo = statusRepository ?: return@RichUpdatesTabContent
+                                    scope.launch {
+                                        repo.batchDeleteStatuses(ids).onSuccess { count ->
+                                            snackbarHostState.showSnackbar("Deleted $count status(es)")
+                                        }
+                                    }
+                                }
                             )
                             else -> PipMenuHubContent(
                                 profile = myProfile,
@@ -353,7 +399,10 @@ fun HomeTabsScreen(
                         onClick = {
                             when (selectedTab) {
                                 1 -> showAddContactDialog = true
-                                2 -> showCreateStatusDialog = true
+                                2 -> {
+                                    if (statusRepository != null) onOpenStatusCreator(StatusMediaType.TEXT)
+                                    else showCreateStatusDialog = true
+                                }
                                 else -> showNewChatSheet = true
                             }
                         },
@@ -436,14 +485,14 @@ fun HomeTabsScreen(
 
     chatContextTarget?.let { targetChat ->
         val pinned = targetChat.isPinnedBy(currentUserId)
-        AlertDialog(
+        LiquidGlassDialog(
             onDismissRequest = { chatContextTarget = null },
-            shape = RectangleShape,
             title = {
                 Text(
                     text = targetChat.displayTitle(currentUserId, selfTitle),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.Bold
                 )
             },
             text = {
@@ -1052,24 +1101,87 @@ private fun PipMenuRowCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun UpdatesTabContent(
+private fun RichUpdatesTabContent(
     currentUserId: String,
     myProfile: UserProfile?,
-    statusesState: UiState<List<StatusUpdate>>,
+    richStatuses: List<StatusItem>,
+    mutedUserIds: Set<String>,
     isDark: Boolean,
-    onAddStatus: () -> Unit,
-    onViewStatus: (StatusUpdate) -> Unit,
-    onDeleteStatus: (String) -> Unit
+    onCreateWithMode: (StatusMediaType) -> Unit,
+    onOpenStatusSettings: () -> Unit,
+    onViewStatusList: (List<StatusItem>, Int) -> Unit,
+    onBatchDelete: (Set<String>) -> Unit
 ) {
+    val myStatuses = remember(richStatuses, currentUserId) {
+        richStatuses.filter { it.authorId == currentUserId }
+    }
+    val otherStatuses = remember(richStatuses, currentUserId) {
+        richStatuses.filter { it.authorId != currentUserId }
+    }
+    val mutedStatuses = remember(otherStatuses, mutedUserIds) {
+        otherStatuses.filter { it.authorId in mutedUserIds }
+    }
+    val unmutedStatuses = remember(otherStatuses, mutedUserIds) {
+        otherStatuses.filter { it.authorId !in mutedUserIds }
+    }
+    val recentStatuses = remember(unmutedStatuses, currentUserId) {
+        unmutedStatuses.filter { currentUserId !in it.viewedByUids }
+    }
+    val viewedStatuses = remember(unmutedStatuses, currentUserId) {
+        unmutedStatuses.filter { currentUserId in it.viewedByUids }
+    }
+
+    var selectedForDelete by remember { mutableStateOf(setOf<String>()) }
+    val multiSelectMode = selectedForDelete.isNotEmpty()
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
+        if (multiSelectMode) {
+            item {
+                Surface(
+                    shape = LiquidGlass.CardShape,
+                    color = Color.Transparent,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlassSurface(LiquidGlass.CardShape, isDark = isDark)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { selectedForDelete = emptySet() }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Cancel selection")
+                        }
+                        Text(
+                            text = "${selectedForDelete.size} selected",
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                onBatchDelete(selectedForDelete)
+                                selectedForDelete = emptySet()
+                            }
+                        ) {
+                            Icon(Icons.Filled.Delete, contentDescription = "Delete selected", tint = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+
+        // My Status Header Card + Quick-Add Buttons
         item {
             Surface(
-                onClick = onAddStatus,
+                onClick = {
+                    if (myStatuses.isNotEmpty()) onViewStatusList(myStatuses, 0)
+                    else onCreateWithMode(StatusMediaType.TEXT)
+                },
                 shape = LiquidGlass.CardShape,
                 color = Color.Transparent,
                 modifier = Modifier
@@ -1081,128 +1193,244 @@ private fun UpdatesTabContent(
                         shadowElevation = 8.dp,
                         iridescentBorder = true
                     )
+                    .testTag("my_status_home_card")
             ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box {
-                        BartaAvatar(
-                            name = myProfile?.displayName ?: "P",
-                            colorHex = myProfile?.avatarColorHex ?: "#0A66FF",
-                            size = 54.dp,
-                            photoBase64 = myProfile?.photoBase64.orEmpty(),
-                            isOnline = true
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .align(Alignment.BottomEnd)
-                                .clip(CircleShape)
-                                .background(PipBlue),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.status_section_my_status),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = stringResource(R.string.status_tap_to_add),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            Text(
-                text = stringResource(R.string.status_recent_updates),
-                style = MaterialTheme.typography.labelLarge,
-                color = PipBlue,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-            )
-        }
-
-        when (statusesState) {
-            is UiState.Loading -> item {
-                Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = PipBlue)
-                }
-            }
-            is UiState.Error -> item {
-                Text(text = statusesState.message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
-            }
-            is UiState.Success -> {
-                if (statusesState.data.isEmpty()) {
-                    item {
-                        Text(
-                            text = stringResource(R.string.status_empty),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 20.dp)
-                        )
-                    }
-                } else {
-                    items(statusesState.data, key = { it.id }) { status ->
-                        val viewed = currentUserId in status.viewedByUids
-                        Surface(
-                            onClick = { onViewStatus(status) },
-                            shape = LiquidGlass.CardShape,
-                            color = Color.Transparent,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .liquidGlassSurface(
-                                    shape = LiquidGlass.CardShape,
-                                    isDark = isDark,
-                                    shadowElevation = 5.dp
-                                )
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box {
+                            BartaAvatar(
+                                name = myProfile?.displayName ?: "P",
+                                colorHex = myProfile?.avatarColorHex ?: "#0A66FF",
+                                size = 54.dp,
+                                photoBase64 = myProfile?.photoBase64.orEmpty(),
+                                hasStatusRing = myStatuses.isNotEmpty(),
+                                isViewedStatus = false,
+                                isOnline = true
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .align(Alignment.BottomEnd)
+                                    .clip(CircleShape)
+                                    .background(PipBlue),
+                                contentAlignment = Alignment.Center
                             ) {
-                                BartaAvatar(
-                                    name = status.authorName,
-                                    colorHex = status.authorAvatarColor,
-                                    size = 52.dp,
-                                    hasStatusRing = true,
-                                    isViewedStatus = viewed
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(text = status.authorName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        text = status.text,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Text(
-                                    text = formatTimestampClock(status.createdAt),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (status.authorId == currentUserId) {
-                                    IconButton(onClick = { onDeleteStatus(status.id) }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.msg_action_delete), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
+                                Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                             }
                         }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.status_section_my_status),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (myStatuses.isEmpty()) "Tap to share text, photo, video, voice or music"
+                                else "${myStatuses.size} active status(es) • Tap to view",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenStatusSettings,
+                            modifier = Modifier.testTag("status_home_settings_btn")
+                        ) {
+                            Icon(Icons.Filled.Settings, contentDescription = "Status settings", tint = PipBlue)
+                        }
+                    }
+
+                    // Quick-add pills
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        StatusQuickAddChip(Icons.Filled.TextFields, "Text") { onCreateWithMode(StatusMediaType.TEXT) }
+                        StatusQuickAddChip(Icons.Filled.PhotoLibrary, "Photo") { onCreateWithMode(StatusMediaType.PHOTO) }
+                        StatusQuickAddChip(Icons.Filled.Videocam, "Video") { onCreateWithMode(StatusMediaType.VIDEO) }
+                        StatusQuickAddChip(Icons.Filled.Mic, "Voice") { onCreateWithMode(StatusMediaType.VOICE) }
+                        StatusQuickAddChip(Icons.Filled.MusicNote, "Music") { onCreateWithMode(StatusMediaType.MUSIC) }
                     }
                 }
             }
+        }
+
+        // My active status items (long-press to multi-select & batch delete)
+        if (myStatuses.isNotEmpty()) {
+            item {
+                Text(
+                    text = "My Active Updates (long-press to select)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = PipBlue,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
+            items(myStatuses, key = { "mine_${it.id}" }) { status ->
+                val isSelected = status.id in selectedForDelete
+                Surface(
+                    shape = LiquidGlass.CardShape,
+                    color = Color.Transparent,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlassSurface(LiquidGlass.CardShape, isDark = isDark, shadowElevation = 4.dp)
+                        .combinedClickable(
+                            onClick = {
+                                if (multiSelectMode) {
+                                    selectedForDelete = if (isSelected) selectedForDelete - status.id else selectedForDelete + status.id
+                                } else {
+                                    onViewStatusList(myStatuses, myStatuses.indexOf(status))
+                                }
+                            },
+                            onLongClick = {
+                                selectedForDelete = if (isSelected) selectedForDelete - status.id else selectedForDelete + status.id
+                            }
+                        )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isSelected) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = "Selected", tint = LiquidGlass.Violet, modifier = Modifier.size(32.dp))
+                        } else {
+                            BartaAvatar(name = status.authorName, colorHex = status.authorAvatarColor, photoBase64 = status.authorPhotoBase64, size = 44.dp, hasStatusRing = true, isViewedStatus = false)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(status.effectiveCaption().ifBlank { status.typeEnum().label }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${status.typeEnum().label} • ${status.privacyEnum().label}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(formatTimestampClock(status.createdAt), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+
+        // Recent (Unseen) Updates
+        if (recentStatuses.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Recent Updates",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = PipBlue,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
+            items(recentStatuses, key = { "rec_${it.id}" }) { status ->
+                StatusFeedRow(status = status, viewed = false, isDark = isDark) {
+                    onViewStatusList(recentStatuses, recentStatuses.indexOf(status))
+                }
+            }
+        }
+
+        // Viewed Updates
+        if (viewedStatuses.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Viewed Updates",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
+            items(viewedStatuses, key = { "seen_${it.id}" }) { status ->
+                StatusFeedRow(status = status, viewed = true, isDark = isDark) {
+                    onViewStatusList(viewedStatuses, viewedStatuses.indexOf(status))
+                }
+            }
+        }
+
+        // Muted Updates
+        if (mutedStatuses.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Muted Updates",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
+            items(mutedStatuses, key = { "mute_${it.id}" }) { status ->
+                StatusFeedRow(status = status, viewed = true, isDark = isDark) {
+                    onViewStatusList(mutedStatuses, mutedStatuses.indexOf(status))
+                }
+            }
+        }
+
+        if (recentStatuses.isEmpty() && viewedStatuses.isEmpty() && myStatuses.isEmpty()) {
+            item {
+                Text(
+                    text = "No active statuses right now. Share your first Text, Photo, Video, Voice or Music status!",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusQuickAddChip(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+    ) {
+        Icon(icon, contentDescription = label, tint = LiquidGlass.Violet, modifier = Modifier.size(20.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun StatusFeedRow(
+    status: StatusItem,
+    viewed: Boolean,
+    isDark: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = LiquidGlass.CardShape,
+        color = Color.Transparent,
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlassSurface(shape = LiquidGlass.CardShape, isDark = isDark, shadowElevation = 5.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BartaAvatar(
+                name = status.authorName,
+                colorHex = status.authorAvatarColor,
+                photoBase64 = status.authorPhotoBase64,
+                size = 52.dp,
+                hasStatusRing = true,
+                isViewedStatus = viewed
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = status.authorName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    text = status.effectiveCaption().ifBlank { status.typeEnum().label },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = formatTimestampClock(status.createdAt),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

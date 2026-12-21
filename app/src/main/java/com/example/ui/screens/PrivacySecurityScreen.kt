@@ -58,7 +58,9 @@ import com.example.model.UiState
 import com.example.settings.AppSettingsStore
 import com.example.settings.PrivacySecurityConfig
 import com.example.settings.PrivacySecurityStore
+import com.example.ui.components.LiquidGlass
 import com.example.ui.components.LiquidGlassBackdrop
+import com.example.ui.components.LiquidGlassDialog
 import com.example.ui.theme.LocalBartaColors
 import com.example.viewmodel.MainViewModel
 import kotlinx.coroutines.launch
@@ -86,6 +88,7 @@ fun PrivacySecurityScreen(
     var showPinSetupDialog by remember { mutableStateOf(false) }
     var pinDraft by remember { mutableStateOf("") }
     var pinConfirm by remember { mutableStateOf("") }
+    var pendingSecurityConfirm by remember { mutableStateOf<Triple<String, String, () -> Unit>?>(null) }
 
     fun savePrivacy(transform: (PrivacySecurityConfig) -> PrivacySecurityConfig) {
         PrivacySecurityStore.update(context, transform)
@@ -216,7 +219,15 @@ fun PrivacySecurityScreen(
                                 subtitle = "Block screenshots & detect captures (Android 14+)",
                                 checked = privacy.screenshotProtectionEnabled,
                                 onCheckedChange = { checked ->
-                                    savePrivacy { it.copy(screenshotProtectionEnabled = checked) }
+                                    if (checked) {
+                                        pendingSecurityConfirm = Triple(
+                                            "Enable Screenshot Protection?",
+                                            "Uses Android FLAG_SECURE to block screenshots and screen recording inside protected screens. Note: external cameras or rooted devices cannot be 100% blocked.",
+                                            { savePrivacy { it.copy(screenshotProtectionEnabled = true) } }
+                                        )
+                                    } else {
+                                        savePrivacy { it.copy(screenshotProtectionEnabled = false) }
+                                    }
                                 },
                                 testTag = "privacy_screenshot_switch"
                             )
@@ -227,7 +238,15 @@ fun PrivacySecurityScreen(
                                 subtitle = "Block screenshots/recording during video calls (FLAG_SECURE) & alert peer where OS allows. External cameras cannot be blocked.",
                                 checked = privacy.videoCallScreenshotProtectionEnabled,
                                 onCheckedChange = { checked ->
-                                    savePrivacy { it.copy(videoCallScreenshotProtectionEnabled = checked) }
+                                    if (checked) {
+                                        pendingSecurityConfirm = Triple(
+                                            "Protect Video Calls?",
+                                            "Enabling this applies FLAG_SECURE during video calls and shows protection status to both users. External cameras or modified devices cannot be 100% blocked.",
+                                            { savePrivacy { it.copy(videoCallScreenshotProtectionEnabled = true) } }
+                                        )
+                                    } else {
+                                        savePrivacy { it.copy(videoCallScreenshotProtectionEnabled = false) }
+                                    }
                                 },
                                 testTag = "privacy_video_call_screenshot_switch"
                             )
@@ -306,13 +325,13 @@ fun PrivacySecurityScreen(
     }
 
     if (showPinSetupDialog) {
-        AlertDialog(
+        LiquidGlassDialog(
             onDismissRequest = { showPinSetupDialog = false },
-            shape = RectangleShape,
-            title = { Text("Enable Two-Step Verification", fontWeight = FontWeight.Bold) },
+            icon = { Icon(Icons.Filled.Lock, contentDescription = null, tint = LiquidGlass.Violet) },
+            title = { Text("Enable Two-Step Verification", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Set a 4 to 6 digit security PIN (stored securely as a salted SHA-256 hash).")
+                    Text("Set a 4 to 6 digit security PIN (stored securely as a salted SHA-256 hash).", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
                         value = pinDraft,
                         onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) pinDraft = it },
@@ -344,6 +363,24 @@ fun PrivacySecurityScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showPinSetupDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    pendingSecurityConfirm?.let { (cTitle, cBody, onConfirm) ->
+        LiquidGlassDialog(
+            onDismissRequest = { pendingSecurityConfirm = null },
+            icon = { Icon(Icons.Filled.Shield, contentDescription = null, tint = LiquidGlass.Violet) },
+            title = { Text(cTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) },
+            text = { Text(cBody, style = MaterialTheme.typography.bodySmall) },
+            confirmButton = {
+                Button(onClick = {
+                    pendingSecurityConfirm = null
+                    onConfirm()
+                }) { Text("Enable") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingSecurityConfirm = null }) { Text("Cancel") }
             }
         )
     }

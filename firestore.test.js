@@ -1130,4 +1130,118 @@ test("Original quality files, 60-chunk transfer resume metadata, and video call 
   );
 });
 
+test("My Status System: rich media statuses, views, reactions, highlights, archive & chunk security", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Alice creates a rich photo status with highlights/archive/privacy/expiration metadata
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_rich").set({
+      authorId: ALICE_UID,
+      authorName: "Alice Rahman",
+      authorAvatarColor: "#745AF6",
+      mediaType: "photo",
+      text: "Sunset vibes",
+      caption: "Sunset vibes",
+      backgroundHex: "#745AF6",
+      gradientId: "sunset",
+      fontStyle: "sans",
+      fontSizeSp: 26,
+      textAlign: "center",
+      textAnim: "pop",
+      textBgStyle: "frosted",
+      mediaMimeType: "image/jpeg",
+      fileName: "sunset.jpg",
+      fileSizeBytes: 512000,
+      chunkCount: 1,
+      isOriginalQuality: true,
+      uploadComplete: false,
+      privacy: "contacts",
+      allowedUids: [],
+      excludedUids: [],
+      viewerUids: [ALICE_UID, BOB_UID],
+      viewedByUids: [ALICE_UID],
+      mentionedUids: [BOB_UID],
+      mentionedNames: ["Bob"],
+      allowDownload: true,
+      isArchived: false,
+      isHighlighted: false,
+      expiresAtMs: Date.now() + 86400000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice uploads chunk; Bob cannot inject chunk into Alice's status
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_rich").collection("mediaChunks").doc("chunk_0").set({
+      senderId: ALICE_UID,
+      viewerUids: [ALICE_UID, BOB_UID],
+      chunkIndex: 0,
+      dataBase64: "dGVzdA==",
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("statuses").doc("st_rich").collection("mediaChunks").doc("chunk_1").set({
+      senderId: BOB_UID,
+      viewerUids: [ALICE_UID, BOB_UID],
+      chunkIndex: 1,
+      dataBase64: "dGVzdA==",
+      createdAt: now,
+    })
+  );
+
+  // Author can finalize upload, highlight & archive; Bob cannot archive Alice's status
+  await assertFails(
+    bobDb.collection("statuses").doc("st_rich").update({
+      isArchived: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_rich").update({
+      uploadComplete: true,
+      isHighlighted: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Bob records his own view receipt & reaction; Charlie is blocked
+  await assertSucceeds(
+    bobDb.collection("statuses").doc("st_rich").collection("views").doc(BOB_UID).set({
+      viewerUid: BOB_UID,
+      viewerName: "Bob",
+      viewCount: 1,
+      viewedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_rich").collection("views").get()
+  );
+  await assertFails(
+    charlieDb.collection("statuses").doc("st_rich").collection("views").get()
+  );
+
+  await assertSucceeds(
+    bobDb.collection("statuses").doc("st_rich").collection("reactions").doc(BOB_UID).set({
+      reactorUid: BOB_UID,
+      reactorName: "Bob",
+      emoji: "❤️",
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    charlieDb.collection("statuses").doc("st_rich").collection("reactions").doc(CHARLIE_UID).set({
+      reactorUid: CHARLIE_UID,
+      reactorName: "Charlie",
+      emoji: "😂",
+      createdAt: now,
+    })
+  );
+});
+
+
 

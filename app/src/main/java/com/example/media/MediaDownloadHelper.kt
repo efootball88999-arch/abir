@@ -252,6 +252,29 @@ object MediaDownloadHelper {
         )
     }
 
+    suspend fun saveFileToDevice(
+        context: Context,
+        sourceFile: File,
+        displayName: String,
+        mimeType: String
+    ): Result<DownloadState.Complete> = withContext(Dispatchers.IO) {
+        val bucket = when {
+            mimeType.startsWith("image/") -> StorageBucket.IMAGE
+            mimeType.startsWith("video/") -> StorageBucket.VIDEO
+            mimeType.startsWith("audio/") -> StorageBucket.AUDIO
+            else -> StorageBucket.DOWNLOAD
+        }
+        saveToMediaStore(
+            context = context,
+            messageId = "status_${displayName.hashCode()}",
+            sourceFile = sourceFile,
+            displayName = displayName,
+            mimeType = mimeType.ifBlank { "application/octet-stream" },
+            bucket = bucket,
+            onProgress = {}
+        )
+    }
+
     fun openDownloadedFile(context: Context, complete: DownloadState.Complete): Result<Unit> {
         return try {
             val uri = resolveShareableUri(context, complete)

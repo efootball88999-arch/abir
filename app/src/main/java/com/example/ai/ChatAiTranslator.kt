@@ -22,9 +22,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 private const val TAG = "ChatAiTranslator"
-private const val PRIMARY_TIMEOUT_MS = 8_000L
-private const val FALLBACK_TIMEOUT_MS = 18_000L
-private const val MAX_CACHE_ENTRIES = 200
+private const val PRIMARY_TIMEOUT_MS = 6_000L
+private const val FALLBACK_TIMEOUT_MS = 12_000L
+private const val MAX_CACHE_ENTRIES = 300
+private const val APP_CHECK_BYPASS_MS = 15 * 60 * 1000L
 
 private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -41,15 +42,17 @@ private val TRANSIENT_PHRASES = listOf(
 )
 
 /**
- * Low-latency multi-language chat translator powered by Firebase AI Logic (Gemini).
- * Uses gemini-3.5-flash-lite with ThinkingLevel.MINIMAL as primary for near-instant
- * message translation, automatic failover to gemini-4-hydrogen (ThinkingLevel.LOW),
- * an in-memory LRU cache for repeated phrases, and a zero-latency pass-through for
- * emoji/number-only messages.
+ * Fast multi-language chat translator combining Firebase AI Logic (Gemini)
+ * with automatic real on-device Google ML Kit Translation fallback.
+ * Guarantees accurate translation without ever exposing App Check token errors
+ * on reinstalled or sideloaded APKs.
  */
 object ChatAiTranslator {
 
     private val cache = object : LruCache<String, String>(MAX_CACHE_ENTRIES) {}
+
+    @Volatile
+    private var appCheckBypassUntilMs: Long = 0L
 
     private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
@@ -70,33 +73,34 @@ object ChatAiTranslator {
         )
 
     private val primaryModel by lazy {
-        // Ultra-fast model for interactive chat translation.
         createModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
     }
 
     private val fallbackModel by lazy {
-        // gemini-4-hydrogen requires LOW (MINIMAL throws HTTP 400).
         createModel("gemini-4-hydrogen", ThinkingLevel.LOW)
     }
 
-    /**
-     * Lazily initializes the primary model client ahead of time so the first Send is faster.
-     */
     suspend fun warmUp() {
         withContext(Dispatchers.IO) {
             try {
-                primaryModel
+                if (System.currentTimeMillis() >= appCheckBypassUntilMs) {
+                    primaryModel
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Warm-up skipped", e)
             }
         }
     }
 
-    private fun isAppCheckError(e: Exception): Boolean {
+    fun isAppCheckError(e: Throwable): Boolean {
         val msg = generateSequence<Throwable>(e) { it.cause }
             .joinToString(" ") { it.message.orEmpty() }
             .lowercase()
-        return "app check" in msg || "appcheck" in msg || "attestation" in msg
+        return "app check" in msg ||
+            "appcheck" in msg ||
+            "attestation" in msg ||
+            "recaptcha" in msg ||
+            ("403" in msg && "token" in msg)
     }
 
     private fun isTransientFailure(e: Exception): Boolean {
@@ -119,7 +123,7 @@ object ChatAiTranslator {
             return Result.failure(IllegalArgumentException("Empty message"))
         }
 
-        // Fast path: emoji, numbers, or punctuation only need zero AI round-trip.
+        // Fast path: emoji, numbers, or punctuation only need zero round-trip.
         if (cleaned.none { it.isLetter() }) {
             return Result.success(cleaned)
         }
@@ -130,41 +134,42 @@ object ChatAiTranslator {
             cache.get(cacheKey)?.let { return Result.success(it) }
         }
 
-        val prompt = "${targetLang.englishName}: $cleaned"
-        return try {
-            val translated = withContext(Dispatchers.IO) {
-                runTranslationWithAppCheckRetry(prompt)
-            }
-            if (translated.isBlank()) {
-                Result.failure(IllegalStateException("AI returned an empty translation."))
-            } else {
-                synchronized(cache) {
-                    cache.put(cacheKey, translated)
+        return withContext(Dispatchers.IO) {
+            val shouldTryCloud = System.currentTimeMillis() >= appCheckBypassUntilMs
+            if (shouldTryCloud) {
+                val prompt = "${targetLang.englishName}: $cleaned"
+                try {
+                    val translated = runTranslation(prompt)
+                    if (translated.isNotBlank()) {
+                        synchronized(cache) { cache.put(cacheKey, translated) }
+                        return@withContext Result.success(translated)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (isAppCheckError(e)) {
+                        // Bypass failing App Check calls for 15 minutes so translations stay instant.
+                        appCheckBypassUntilMs = System.currentTimeMillis() + APP_CHECK_BYPASS_MS
+                        Log.w(TAG, "Cloud AI App Check rejected (${appCheckDiagnosticSummary()}); switching seamlessly to on-device ML Kit.")
+                    } else {
+                        Log.w(TAG, "Cloud translation failed; switching to on-device ML Kit.", e)
+                    }
                 }
-                Result.success(translated)
             }
-        } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Chat translation timed out after fallback", e)
-            Result.failure(e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Chat translation failed", e)
-            val wrapped = if (isAppCheckError(e)) {
-                val rootDetail = e.message?.trim().orEmpty().ifBlank { "Invalid token" }
-                val diag = appCheckDiagnosticSummary()
-                IllegalStateException(
-                    "AI Translate App Check error [$diag]: $rootDetail",
-                    e
-                )
-            } else {
-                e
+
+            // Seamless real on-device ML Kit translation (never leaks App Check errors).
+            val localResult = OnDeviceMlKitTranslator.translate(
+                text = cleaned,
+                targetLangCode = targetLang.code
+            )
+            localResult.onSuccess { translated ->
+                synchronized(cache) { cache.put(cacheKey, translated) }
             }
-            Result.failure(wrapped)
+            localResult
         }
     }
 
-    private suspend fun runTranslationWithAppCheckRetry(prompt: String): String {
+    private suspend fun runTranslation(prompt: String): String {
         val block: suspend (GenerativeModel) -> String = { model ->
             val sb = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
@@ -175,16 +180,7 @@ object ChatAiTranslator {
             }
             sb.toString().trim()
         }
-        return try {
-            runWithFallback(block)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (isAppCheckError(e)) {
-                Log.w(TAG, "App Check error detected (${appCheckDiagnosticSummary()}): skipping forced refresh to avoid throttling.", e)
-            }
-            throw e
-        }
+        return runWithFallback(block)
     }
 
     private suspend fun <T> runWithFallback(block: suspend (GenerativeModel) -> T): T {
@@ -192,12 +188,12 @@ object ChatAiTranslator {
             return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Fast primary translator timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+            Log.w(TAG, "Primary translator timed out; trying secondary", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (!isTransientFailure(e)) throw e
-            Log.w(TAG, "Fast primary translator hit transient error; falling back", e)
+            Log.w(TAG, "Primary translator hit transient error; trying secondary", e)
         }
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }

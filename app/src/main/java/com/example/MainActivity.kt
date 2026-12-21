@@ -99,6 +99,13 @@ import com.example.settings.ChatAlertAnimationStore
 import com.example.settings.ChatCustomizationStore
 import com.example.settings.PrivacySecurityStore
 import com.example.settings.ReactionSettingsStore
+import com.example.status.StatusItem
+import com.example.status.StatusMediaType
+import com.example.status.StatusRepository
+import com.example.status.StatusSettingsStore
+import com.example.ui.screens.FullScreenStatusViewerScreen
+import com.example.ui.screens.StatusCreatorScreen
+import com.example.ui.screens.StatusSettingsScreen
 import com.example.ui.components.BartaAvatar
 import com.example.ui.components.LiquidGlass
 import com.example.ui.components.LiquidGlassNotificationController
@@ -161,6 +168,9 @@ private object BartaRoutes {
     const val DEVICES = "devices"
     const val CHAT_APPEARANCE = "chat_appearance"
     const val CHAT_APPEARANCE_CHAT = "chat_appearance/{chatId}"
+    const val STATUS_CREATOR = "status_creator"
+    const val STATUS_VIEWER = "status_viewer"
+    const val STATUS_SETTINGS = "status_settings"
 
     fun chatRoute(chatId: String, openSearch: Boolean = false): String = "chat/$chatId?search=$openSearch"
     fun chatInfoRoute(chatId: String): String = "chat_info/$chatId"
@@ -209,6 +219,7 @@ class MainActivity : ComponentActivity() {
         ChatAlertAnimationStore.load(this)
         ReactionSettingsStore.load(this)
         PrivacySecurityStore.load(this)
+        StatusSettingsStore.load(this)
         PipNotificationHelper.ensureChannels(this)
         PipNotificationHelper.cancelBackgroundNotification(this)
         PipChatMonitorService.stop(this)
@@ -510,6 +521,23 @@ private fun AuthenticatedBartaApp(
     val accountRepository = remember(dbInstance) {
         BartaAccountRepository(dbInstance, Firebase.auth)
     }
+    val statusRepository = remember(dbInstance) {
+        StatusRepository(dbInstance, Firebase.auth)
+    }
+    val bartaRepository = remember(dbInstance) {
+        BartaRepository(dbInstance)
+    }
+    val contactsState by mainViewModel.contactsState.collectAsStateWithLifecycle()
+    val allContactsList = (contactsState as? UiState.Success)?.data.orEmpty()
+    val myRichStatuses by remember(uid, statusRepository) {
+        statusRepository.observeStatuses(uid)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val myHighlights = remember(myRichStatuses, uid) {
+        myRichStatuses.filter { it.authorId == uid && it.isHighlighted }
+    }
+    var creatorInitialMode by remember { mutableStateOf(StatusMediaType.TEXT) }
+    var viewerStatuses by remember { mutableStateOf<List<StatusItem>>(emptyList()) }
+    var viewerStartIndex by remember { mutableStateOf(0) }
 
     LaunchedEffect(uid) {
         mainViewModel.ensureInitialized(user, selfTitle, selfWelcome)
@@ -829,6 +857,19 @@ private fun AuthenticatedBartaApp(
                     },
                     onOpenChatAppearance = {
                         navController.navigate(BartaRoutes.CHAT_APPEARANCE)
+                    },
+                    statusRepository = statusRepository,
+                    onOpenStatusCreator = { mode ->
+                        creatorInitialMode = mode
+                        navController.navigate(BartaRoutes.STATUS_CREATOR)
+                    },
+                    onOpenStatusViewer = { list, idx ->
+                        viewerStatuses = list
+                        viewerStartIndex = idx
+                        navController.navigate(BartaRoutes.STATUS_VIEWER)
+                    },
+                    onOpenStatusSettings = {
+                        navController.navigate(BartaRoutes.STATUS_SETTINGS)
                     }
                 )
             }
@@ -1003,7 +1044,13 @@ private fun AuthenticatedBartaApp(
             composable(BartaRoutes.PROFILE) {
                 ProfileScreen(
                     viewModel = mainViewModel,
-                    onBack = { navController.popBackStack() }
+                    onBack = { navController.popBackStack() },
+                    highlightedStatuses = myHighlights,
+                    onOpenHighlight = { list, idx ->
+                        viewerStatuses = list
+                        viewerStartIndex = idx
+                        navController.navigate(BartaRoutes.STATUS_VIEWER)
+                    }
                 )
             }
 
@@ -1024,7 +1071,44 @@ private fun AuthenticatedBartaApp(
                     onOpenChatAlertAnimation = { navController.navigate(BartaRoutes.CHAT_ALERT_ANIMATION) },
                     onOpenPrivacySecurity = { navController.navigate(BartaRoutes.PRIVACY_SECURITY) },
                     onOpenBlockedUsers = { navController.navigate(BartaRoutes.BLOCKED_USERS) },
-                    onOpenDevices = { navController.navigate(BartaRoutes.DEVICES) }
+                    onOpenDevices = { navController.navigate(BartaRoutes.DEVICES) },
+                    onOpenStatusSettings = { navController.navigate(BartaRoutes.STATUS_SETTINGS) }
+                )
+            }
+
+            composable(BartaRoutes.STATUS_CREATOR) {
+                StatusCreatorScreen(
+                    myProfile = currentProfile,
+                    contacts = allContactsList,
+                    statusRepository = statusRepository,
+                    initialMode = creatorInitialMode,
+                    onBack = { navController.popBackStack() },
+                    onPosted = { navController.popBackStack() }
+                )
+            }
+
+            composable(BartaRoutes.STATUS_VIEWER) {
+                FullScreenStatusViewerScreen(
+                    currentUserId = uid,
+                    myProfile = currentProfile,
+                    statuses = viewerStatuses,
+                    initialIndex = viewerStartIndex,
+                    firestore = dbInstance,
+                    statusRepository = statusRepository,
+                    bartaRepository = bartaRepository,
+                    accountRepository = accountRepository,
+                    onDismiss = { navController.popBackStack() }
+                )
+            }
+
+            composable(BartaRoutes.STATUS_SETTINGS) {
+                StatusSettingsScreen(
+                    currentUserId = uid,
+                    myProfile = currentProfile,
+                    contacts = allContactsList,
+                    firestore = dbInstance,
+                    statusRepository = statusRepository,
+                    onBack = { navController.popBackStack() }
                 )
             }
 

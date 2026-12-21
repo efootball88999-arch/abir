@@ -45,6 +45,7 @@ import com.example.settings.AppSettingsStore
 import com.example.settings.DeviceSessionManager
 import com.example.settings.PrivacySecurityStore
 import com.example.settings.ReactionSettingsStore
+import com.example.ui.components.LiquidGlassDialog
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -117,17 +118,15 @@ fun BackupRestoreDialog(
         }
     }
 
-    AlertDialog(
+    LiquidGlassDialog(
         onDismissRequest = onDismiss,
-        shape = RectangleShape,
         icon = { Icon(Icons.Filled.CloudUpload, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-        title = { Text("Account Backup & Restore", fontWeight = FontWeight.Bold) },
+        title = { Text("Account Backup & Restore", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     text = "Export your PipVoice preferences, privacy rules, and reaction animation settings as a JSON backup, or restore from a previous backup file.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.bodySmall
                 )
                 Button(
                     onClick = {
@@ -182,21 +181,20 @@ fun BackupRestoreDialog(
 fun HelpSupportDialog(onCopied: () -> Unit, onDismiss: () -> Unit) {
     val clipboard = LocalClipboardManager.current
     val diag = "PipVoice ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) • ${DeviceSessionManager.getDeviceDisplayName()} • ${DeviceSessionManager.getOsVersionLabel()}"
-    AlertDialog(
+    LiquidGlassDialog(
         onDismissRequest = onDismiss,
-        shape = RectangleShape,
         icon = { Icon(Icons.Filled.SupportAgent, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-        title = { Text("Help & Support", fontWeight = FontWeight.Bold) },
+        title = { Text("Help & Support", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Frequently Asked Questions", fontWeight = FontWeight.Bold)
+                Text("Frequently Asked Questions", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 Text("• How do I react with sound? Tap or long-press any message and pick Like, Love, Haha, Wow, Sad, or Angry. Customize sounds under Reaction & Animation Settings.", style = MaterialTheme.typography.bodySmall)
                 Text("• How do I open Profile & Chat Info? Tap the user's avatar or name at the top of any chat.", style = MaterialTheme.typography.bodySmall)
                 Text("• How do Secret Chats work? Type (PIN) CONFIRM inside any chat to start an encrypted session.", style = MaterialTheme.typography.bodySmall)
-                Text("Diagnostics: $diag", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Diagnostics: $diag", style = MaterialTheme.typography.labelSmall)
                 OutlinedButton(
                     onClick = {
                         clipboard.setText(AnnotatedString(diag))
@@ -216,11 +214,10 @@ fun LegalInfoDialog(
     bodyParagraphs: List<String>,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    LiquidGlassDialog(
         onDismissRequest = onDismiss,
-        shape = RectangleShape,
         icon = { Icon(Icons.Filled.Policy, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-        title = { Text(title, fontWeight = FontWeight.Bold) },
+        title = { Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -240,19 +237,17 @@ fun AboutPipVoiceDialog(
     onCheckUpdates: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    LiquidGlassDialog(
         onDismissRequest = onDismiss,
-        shape = RectangleShape,
         icon = { Icon(Icons.Filled.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-        title = { Text("About PipVoice", fontWeight = FontWeight.Bold) },
+        title = { Text("About PipVoice", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("PipVoice Messaging App", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("PipVoice Messaging App", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 Text("Version ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    text = "Modern, secure messaging with animated emoji reactions, real-time audio/video calling, live translation, and end-to-end encrypted Secret Chats.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "Modern, secure messaging with animated emoji reactions, My Status stories, real-time audio/video calling, live translation, and end-to-end encrypted Secret Chats.",
+                    style = MaterialTheme.typography.bodySmall
                 )
             }
         },
@@ -271,11 +266,10 @@ fun DeleteAccountConfirmDialog(
     onConfirmDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    LiquidGlassDialog(
         onDismissRequest = { if (!isDeleting) onDismiss() },
-        shape = RectangleShape,
         icon = { Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-        title = { Text("Delete Account?", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error) },
+        title = { Text("Delete Account?", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error) },
         text = {
             Text(
                 "This permanently deletes your PipVoice profile, public handle, contacts, sessions, blocked list, and preferences. This action cannot be undone.",

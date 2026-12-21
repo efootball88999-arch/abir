@@ -126,26 +126,27 @@ object LiveVoiceTranslator {
             }
             sb.toString().trim()
         }
-        return try {
-            val translated = withContext(Dispatchers.IO) {
-                runWithFallback(block)
-            }
-            if (translated.isBlank()) {
-                Result.failure(IllegalStateException("Empty translation response"))
-            } else {
-                synchronized(cache) {
-                    cache.put(cacheKey, translated)
+        return withContext(Dispatchers.IO) {
+            try {
+                val translated = runWithFallback(block)
+                if (translated.isNotBlank()) {
+                    synchronized(cache) { cache.put(cacheKey, translated) }
+                    return@withContext Result.success(translated)
                 }
-                Result.success(translated)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Cloud live translation unavailable; falling back to on-device ML Kit", e)
             }
-        } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Translation timed out", e)
-            Result.failure(e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Translation failed", e)
-            Result.failure(e)
+            val local = com.example.ai.OnDeviceMlKitTranslator.translate(
+                text = cleaned,
+                targetLangCode = targetLang.code,
+                sourceLangCode = sourceLang.code
+            )
+            local.onSuccess { translated ->
+                synchronized(cache) { cache.put(cacheKey, translated) }
+            }
+            local
         }
     }
 
