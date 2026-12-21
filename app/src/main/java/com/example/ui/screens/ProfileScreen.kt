@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,6 +37,8 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,7 +67,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -81,6 +87,7 @@ import com.example.media.MediaAttachmentHelper
 import com.example.model.UiState
 import com.example.ui.components.BartaAvatar
 import com.example.ui.components.LiquidGlassBackdrop
+import com.example.ui.components.ProfileQrCodeDialog
 import com.example.ui.components.parseColorSafe
 import com.example.ui.theme.AppAccentStyle
 import com.example.ui.theme.AppAppearanceStore
@@ -135,8 +142,13 @@ fun ProfileScreen(
     var selectedPhotoBase64 by remember(profile?.photoBase64) {
         mutableStateOf(profile?.photoBase64.orEmpty())
     }
+    var selectedCoverBase64 by remember(profile?.coverPhotoBase64) {
+        mutableStateOf(profile?.coverPhotoBase64.orEmpty())
+    }
     var isProcessingPhoto by remember { mutableStateOf(false) }
+    var isProcessingCover by remember { mutableStateOf(false) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var showQrDialog by remember { mutableStateOf(false) }
 
     val updatedMsg = stringResource(R.string.profile_updated_toast)
     val copiedMsg = stringResource(R.string.handle_copied_toast)
@@ -161,6 +173,22 @@ fun ProfileScreen(
     ) { uri ->
         if (uri != null) {
             processPickedPhoto(uri)
+        }
+    }
+
+    val coverPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isProcessingCover = true
+                MediaAttachmentHelper.prepareProfilePhotoFromUri(context, uri)
+                    .onSuccess { encoded -> selectedCoverBase64 = encoded }
+                    .onFailure { err ->
+                        snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to process cover image")
+                    }
+                isProcessingCover = false
+            }
         }
     }
 
@@ -224,10 +252,24 @@ fun ProfileScreen(
                     }
                 },
                 title = { Text(stringResource(R.string.profile_title)) },
+                actions = {
+                    if (!profile?.handle.isNullOrBlank()) {
+                        IconButton(
+                            onClick = { showQrDialog = true },
+                            modifier = Modifier.testTag("profile_qr_code_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.QrCode2,
+                                contentDescription = "Profile QR Code"
+                            )
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = colors.headerContainer,
                     titleContentColor = colors.onHeaderContainer,
-                    navigationIconContentColor = colors.onHeaderContainer
+                    navigationIconContentColor = colors.onHeaderContainer,
+                    actionIconContentColor = colors.onHeaderContainer
                 )
             )
         }
@@ -252,6 +294,100 @@ fun ProfileScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
+                    // Cover photo banner
+                    val coverBitmap = remember(selectedCoverBase64) {
+                        if (selectedCoverBase64.isNotBlank()) MediaAttachmentHelper.decodeBase64Bitmap(selectedCoverBase64)
+                        else null
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(126.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        parseColorSafe(selectedColorHex).copy(alpha = 0.85f),
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                    )
+                                )
+                            )
+                            .clickable(enabled = !isProcessingCover) {
+                                coverPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                            .testTag("profile_cover_photo_box")
+                    ) {
+                        if (coverBitmap != null) {
+                            Image(
+                                bitmap = coverBitmap.asImageBitmap(),
+                                contentDescription = "Cover photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.22f))
+                            )
+                        }
+                        if (isProcessingCover) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .align(Alignment.Center)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.Black.copy(alpha = 0.58f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Wallpaper,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = if (coverBitmap != null) "Change Cover" else "Add Cover",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                            if (selectedCoverBase64.isNotBlank()) {
+                                Surface(
+                                    onClick = { selectedCoverBase64 = "" },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteOutline,
+                                        contentDescription = "Remove cover photo",
+                                        tint = Color.White,
+                                        modifier = Modifier
+                                            .padding(6.dp)
+                                            .size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Box(contentAlignment = Alignment.Center) {
                         BartaAvatar(
                             name = nameInput.ifBlank { profile?.displayName ?: "P" },
@@ -583,10 +719,11 @@ fun ProfileScreen(
                                 about = aboutInput,
                                 successMsg = updatedMsg,
                                 avatarColorHex = selectedColorHex,
-                                photoBase64 = selectedPhotoBase64
+                                photoBase64 = selectedPhotoBase64,
+                                coverPhotoBase64 = selectedCoverBase64
                             )
                         },
-                        enabled = nameInput.trim().isNotBlank() && !isBusy && !isProcessingPhoto,
+                        enabled = nameInput.trim().isNotBlank() && !isBusy && !isProcessingPhoto && !isProcessingCover,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
@@ -627,5 +764,16 @@ fun ProfileScreen(
             }
         }
     }
+    }
+
+    if (showQrDialog && !profile?.handle.isNullOrBlank()) {
+        ProfileQrCodeDialog(
+            displayName = nameInput.ifBlank { profile?.displayName.orEmpty() },
+            handle = profile?.handle.orEmpty(),
+            avatarColorHex = selectedColorHex,
+            photoBase64 = selectedPhotoBase64,
+            onCopied = { scope.launch { snackbarHostState.showSnackbar(copiedMsg) } },
+            onDismiss = { showQrDialog = false }
+        )
     }
 }

@@ -81,6 +81,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.ai.configureAppCheck
 import com.example.auth.authStateFlow
+import com.example.data.BartaAccountRepository
 import com.example.data.BartaRepository
 import com.example.model.CallKind
 import com.example.model.CallSession
@@ -94,7 +95,10 @@ import com.example.secret.SecretChatRepository
 import com.example.secret.SecretSessionManager
 import com.example.settings.AppLanguage
 import com.example.settings.AppSettingsStore
+import com.example.settings.ChatAlertAnimationStore
 import com.example.settings.ChatCustomizationStore
+import com.example.settings.PrivacySecurityStore
+import com.example.settings.ReactionSettingsStore
 import com.example.ui.components.BartaAvatar
 import com.example.ui.components.LiquidGlass
 import com.example.ui.components.LiquidGlassNotificationController
@@ -110,11 +114,18 @@ import com.example.update.isUpdateAvailable
 import com.example.update.isUpdateMandatory
 import com.example.update.openUpdateDownload
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.BlockedContactsScreen
 import com.example.ui.screens.CallScreen
+import com.example.ui.screens.ChatAlertAnimationSettingsScreen
 import com.example.ui.screens.ChatAppearanceScreen
+import com.example.ui.screens.ChatMediaGalleryScreen
 import com.example.ui.screens.ChatRoomScreen
+import com.example.ui.screens.DevicesSessionsScreen
 import com.example.ui.screens.HomeTabsScreen
+import com.example.ui.screens.PrivacySecurityScreen
+import com.example.ui.screens.ProfileChatInfoScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.ReactionSettingsScreen
 import com.example.ui.screens.SecretChatScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.AppAppearanceStore
@@ -137,14 +148,23 @@ import kotlinx.coroutines.flow.asStateFlow
 
 private object BartaRoutes {
     const val HOME = "home"
-    const val CHAT = "chat/{chatId}"
+    const val CHAT = "chat/{chatId}?search={search}"
+    const val CHAT_INFO = "chat_info/{chatId}"
+    const val CHAT_MEDIA_GALLERY = "chat_media_gallery/{chatId}"
     const val SECRET_CHAT = "secret_chat/{secretChatId}"
     const val PROFILE = "profile"
     const val SETTINGS = "settings"
+    const val REACTION_SETTINGS = "reaction_settings"
+    const val CHAT_ALERT_ANIMATION = "chat_alert_animation"
+    const val PRIVACY_SECURITY = "privacy_security"
+    const val BLOCKED_USERS = "blocked_users"
+    const val DEVICES = "devices"
     const val CHAT_APPEARANCE = "chat_appearance"
     const val CHAT_APPEARANCE_CHAT = "chat_appearance/{chatId}"
 
-    fun chatRoute(chatId: String): String = "chat/$chatId"
+    fun chatRoute(chatId: String, openSearch: Boolean = false): String = "chat/$chatId?search=$openSearch"
+    fun chatInfoRoute(chatId: String): String = "chat_info/$chatId"
+    fun chatMediaGalleryRoute(chatId: String): String = "chat_media_gallery/$chatId"
     fun secretChatRoute(secretChatId: String): String = "secret_chat/$secretChatId"
     fun chatAppearanceChatRoute(chatId: String): String = "chat_appearance/$chatId"
 }
@@ -168,6 +188,12 @@ class MainActivity : ComponentActivity() {
     @Volatile
     private var activeCallIsVideoForPip: Boolean = false
 
+    @Volatile
+    private var secureProtectionRequiredByCall: Boolean = false
+
+    @Volatile
+    private var onVideoCallScreenCaptureAttempt: (() -> Unit)? = null
+
     override fun attachBaseContext(newBase: Context) {
         val lang = AppSettingsStore.peekLanguageSync(newBase)
         super.attachBaseContext(AppSettingsStore.createLocalizedContext(newBase, lang))
@@ -180,7 +206,12 @@ class MainActivity : ComponentActivity() {
         AppAppearanceStore.load(this)
         AppSettingsStore.load(this)
         ChatCustomizationStore.load(this)
+        ChatAlertAnimationStore.load(this)
+        ReactionSettingsStore.load(this)
+        PrivacySecurityStore.load(this)
         PipNotificationHelper.ensureChannels(this)
+        PipNotificationHelper.cancelBackgroundNotification(this)
+        PipChatMonitorService.stop(this)
         if (intent?.hasExtra(PipNotificationHelper.EXTRA_OPEN_CALL_ID) == true) {
             setCallWindowFlags(true)
         }
@@ -191,10 +222,52 @@ class MainActivity : ComponentActivity() {
         setContent {
             val appearance by AppAppearanceStore.settings.collectAsStateWithLifecycle()
             val appSettings by AppSettingsStore.settings.collectAsStateWithLifecycle()
+            val privacyConfig by PrivacySecurityStore.config.collectAsStateWithLifecycle()
             val layoutDirection = if (appSettings.language == AppLanguage.AR) {
                 LayoutDirection.Rtl
             } else {
                 LayoutDirection.Ltr
+            }
+
+            var callRequiresSecure by remember { mutableStateOf(false) }
+            val effectiveSecure = privacyConfig.screenshotProtectionEnabled || callRequiresSecure
+
+            LaunchedEffect(effectiveSecure) {
+                if (effectiveSecure) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+
+            DisposableEffect(effectiveSecure) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && effectiveSecure) {
+                    val callback = android.app.Activity.ScreenCaptureCallback {
+                        val callAlert = onVideoCallScreenCaptureAttempt
+                        if (callAlert != null && secureProtectionRequiredByCall) {
+                            callAlert.invoke()
+                            LiquidGlassNotificationController.showMessage(
+                                title = "Screenshot Blocked",
+                                message = "Video call protection is active. The other participant was notified.",
+                                avatarColorHex = "#EF4444",
+                                isAccentAqua = false
+                            )
+                        } else {
+                            LiquidGlassNotificationController.showMessage(
+                                title = "Screenshot Detected",
+                                message = "Screenshot protection is enabled in PipVoice Privacy & Security.",
+                                avatarColorHex = "#EF4444",
+                                isAccentAqua = false
+                            )
+                        }
+                    }
+                    runCatching { registerScreenCaptureCallback(mainExecutor, callback) }
+                    onDispose {
+                        runCatching { unregisterScreenCaptureCallback(callback) }
+                    }
+                } else {
+                    onDispose { }
+                }
             }
 
             var appliedLang by remember { mutableStateOf(initialLang) }
@@ -214,7 +287,13 @@ class MainActivity : ComponentActivity() {
                         pendingNav = pendingNav,
                         onConsumePendingNav = { _pendingNav.value = null },
                         isInPipMode = isInPipMode,
-                        onUpdateActiveCallPipState = ::updateActiveCallPipState
+                        onUpdateActiveCallPipState = ::updateActiveCallPipState,
+                        onUpdateCallSecureProtection = { required, onCapture ->
+                            secureProtectionRequiredByCall = required
+                            onVideoCallScreenCaptureAttempt = onCapture
+                            callRequiresSecure = required
+                        },
+                        onRequestVideoPip = ::requestVideoPlayerPip
                     )
                 }
             }
@@ -270,6 +349,16 @@ class MainActivity : ComponentActivity() {
         runOnUiThread { setCallWindowFlags(active) }
     }
 
+    private fun requestVideoPlayerPip() {
+        if (hasActiveCallForPip) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(16, 9))
+                .build()
+            runCatching { enterPictureInPictureMode(params) }
+        }
+    }
+
     private fun setCallWindowFlags(active: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(active)
@@ -319,7 +408,9 @@ fun BartaAppNavigation(
     pendingNav: StateFlow<PendingNotificationNav?>? = null,
     onConsumePendingNav: () -> Unit = {},
     isInPipMode: StateFlow<Boolean>? = null,
-    onUpdateActiveCallPipState: (active: Boolean, isVideo: Boolean) -> Unit = { _, _ -> }
+    onUpdateActiveCallPipState: (active: Boolean, isVideo: Boolean) -> Unit = { _, _ -> },
+    onUpdateCallSecureProtection: (required: Boolean, onCapture: (() -> Unit)?) -> Unit = { _, _ -> },
+    onRequestVideoPip: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
@@ -331,6 +422,7 @@ fun BartaAppNavigation(
             PipChatMonitorService.stop(context)
             ActiveCallService.stop(context)
             onUpdateActiveCallPipState(false, false)
+            onUpdateCallSecureProtection(false, null)
         }
         AuthScreen(onAuthSuccess = {})
     } else {
@@ -340,7 +432,9 @@ fun BartaAppNavigation(
                 pendingNav = pendingNav,
                 onConsumePendingNav = onConsumePendingNav,
                 isInPipMode = isInPipMode,
-                onUpdateActiveCallPipState = onUpdateActiveCallPipState
+                onUpdateActiveCallPipState = onUpdateActiveCallPipState,
+                onUpdateCallSecureProtection = onUpdateCallSecureProtection,
+                onRequestVideoPip = onRequestVideoPip
             )
         }
     }
@@ -352,7 +446,9 @@ private fun AuthenticatedBartaApp(
     pendingNav: StateFlow<PendingNotificationNav?>?,
     onConsumePendingNav: () -> Unit,
     isInPipMode: StateFlow<Boolean>?,
-    onUpdateActiveCallPipState: (active: Boolean, isVideo: Boolean) -> Unit
+    onUpdateActiveCallPipState: (active: Boolean, isVideo: Boolean) -> Unit,
+    onUpdateCallSecureProtection: (required: Boolean, onCapture: (() -> Unit)?) -> Unit,
+    onRequestVideoPip: () -> Unit
 ) {
     val context = LocalContext.current
     val uid = user.uid
@@ -404,11 +500,21 @@ private fun AuthenticatedBartaApp(
             PipChatMonitorService.startIfAllowed(context)
         } else {
             PipChatMonitorService.stop(context)
+            PipNotificationHelper.cancelBackgroundNotification(context)
         }
+    }
+
+    val dbInstance = remember(context) {
+        FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+    }
+    val accountRepository = remember(dbInstance) {
+        BartaAccountRepository(dbInstance, Firebase.auth)
     }
 
     LaunchedEffect(uid) {
         mainViewModel.ensureInitialized(user, selfTitle, selfWelcome)
+        ReactionSettingsStore.syncFromRemote(context, dbInstance, uid)
+        accountRepository.upsertCurrentDeviceSession(context)
     }
 
     LaunchedEffect(currentProfile?.handle, appSettings.showOnlineStatus, lifecycleOwner) {
@@ -588,9 +694,42 @@ private fun AuthenticatedBartaApp(
         onUpdateActiveCallPipState(hasCall, isVideo)
     }
 
+    val privacyConfig by PrivacySecurityStore.config.collectAsStateWithLifecycle()
+    val isLiveVideoCall = activeCallIsLive && activeCallSession?.kind() == CallKind.VIDEO
+    val callIsProtected = isLiveVideoCall && (
+        privacyConfig.videoCallScreenshotProtectionEnabled ||
+            activeCallSession?.isPrivacyProtected() == true
+    )
+    LaunchedEffect(callIsProtected, activeCallViewModel) {
+        val vm = activeCallViewModel
+        onUpdateCallSecureProtection(
+            callIsProtected,
+            if (callIsProtected && vm != null) ({ vm.reportScreenshotAttempt() }) else null
+        )
+    }
+
+    var lastSeenScreenshotAlertMs by remember(activeCallId) { mutableStateOf(0L) }
+    LaunchedEffect(activeCallSession?.lastScreenshotAlertAtMs, activeCallSession?.lastScreenshotAlertByUid) {
+        val session = activeCallSession ?: return@LaunchedEffect
+        val ts = session.lastScreenshotAlertAtMs
+        if (ts > lastSeenScreenshotAlertMs) {
+            lastSeenScreenshotAlertMs = ts
+            if (session.lastScreenshotAlertByUid.isNotBlank() && session.lastScreenshotAlertByUid != uid) {
+                val who = session.lastScreenshotAlertByName.ifBlank { session.peerNameFor(uid) }
+                LiquidGlassNotificationController.showMessage(
+                    title = "Screenshot Attempt Alert",
+                    message = "$who may have taken a screenshot or recording during this video call.",
+                    avatarColorHex = "#EF4444",
+                    isAccentAqua = false
+                )
+            }
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             onUpdateActiveCallPipState(false, false)
+            onUpdateCallSecureProtection(false, null)
         }
     }
 
@@ -696,9 +835,16 @@ private fun AuthenticatedBartaApp(
 
             composable(
                 route = BartaRoutes.CHAT,
-                arguments = listOf(navArgument("chatId") { type = NavType.StringType })
+                arguments = listOf(
+                    navArgument("chatId") { type = NavType.StringType },
+                    navArgument("search") {
+                        type = NavType.BoolType
+                        defaultValue = false
+                    }
+                )
             ) { backStackEntry ->
                 val chatId = backStackEntry.arguments?.getString("chatId").orEmpty()
+                val openSearch = backStackEntry.arguments?.getBoolean("search") ?: false
                 val chatViewModel: ChatViewModel = viewModel(
                     key = "chat_${uid}_$chatId",
                     factory = viewModelFactory {
@@ -720,8 +866,8 @@ private fun AuthenticatedBartaApp(
                     viewModel = chatViewModel,
                     forwardTargetChats = forwardTargetChats,
                     isPeerOnline = peerHandle?.isOnlineNow() == true,
-                    peerLastSeenMillis = peerHandle?.lastSeenAt?.toDate()?.time ?: 0L,
-                    peerPhotoBase64 = peerHandle?.photoBase64.orEmpty(),
+                    peerLastSeenMillis = peerHandle?.visibleLastSeenMillis() ?: 0L,
+                    peerPhotoBase64 = peerHandle?.visiblePhotoBase64().orEmpty(),
                     peerHandlesByUid = peerHandlesByUid,
                     myDisplayName = currentProfile?.displayName?.ifBlank { user.displayName.orEmpty() }?.ifBlank { "You" } ?: "You",
                     myAvatarColorHex = currentProfile?.avatarColorHex.orEmpty().ifBlank { "#4F46E5" },
@@ -735,7 +881,90 @@ private fun AuthenticatedBartaApp(
                     },
                     onOpenCustomizeChat = {
                         navController.navigate(BartaRoutes.chatAppearanceChatRoute(chatId))
+                    },
+                    onOpenProfileInfo = {
+                        navController.navigate(BartaRoutes.chatInfoRoute(chatId))
+                    },
+                    onOpenMediaGallery = {
+                        navController.navigate(BartaRoutes.chatMediaGalleryRoute(chatId))
+                    },
+                    onRequestVideoPip = onRequestVideoPip,
+                    initialOpenSearch = openSearch
+                )
+            }
+
+            composable(
+                route = BartaRoutes.CHAT_INFO,
+                arguments = listOf(navArgument("chatId") { type = NavType.StringType })
+            ) { backStackEntry ->
+                val chatId = backStackEntry.arguments?.getString("chatId").orEmpty()
+                val chatViewModel: ChatViewModel = viewModel(
+                    key = "chat_${uid}_$chatId",
+                    factory = viewModelFactory {
+                        initializer {
+                            val app = checkNotNull(this[APPLICATION_KEY]) {
+                                "APPLICATION_KEY missing from CreationExtras"
+                            }
+                            val databaseId = app.getString(R.string.firestore_database_id)
+                            val db = FirebaseFirestore.getInstance(databaseId)
+                            ChatViewModel(BartaRepository(db), chatId, uid)
+                        }
                     }
+                )
+                val chatMatch = forwardTargetChats.firstOrNull { it.id == chatId }
+                val peerUid = chatMatch?.peerUidFor(uid)
+                val peerHandle = peerUid?.let { peerHandlesByUid[it] }
+                val contactsState by mainViewModel.contactsState.collectAsStateWithLifecycle()
+                val allContacts = (contactsState as? UiState.Success)?.data.orEmpty()
+                ProfileChatInfoScreen(
+                    currentUserId = uid,
+                    chatViewModel = chatViewModel,
+                    accountRepository = accountRepository,
+                    peerHandle = peerHandle,
+                    allChats = forwardTargetChats,
+                    allContacts = allContacts,
+                    onBack = { navController.popBackStack() },
+                    onOpenCall = openCall,
+                    onOpenCustomizeChat = {
+                        navController.navigate(BartaRoutes.chatAppearanceChatRoute(chatId))
+                    },
+                    onOpenReactionSettings = {
+                        navController.navigate(BartaRoutes.REACTION_SETTINGS)
+                    },
+                    onOpenMediaGallery = {
+                        navController.navigate(BartaRoutes.chatMediaGalleryRoute(chatId))
+                    },
+                    onSearchInConversation = {
+                        navController.navigate(BartaRoutes.chatRoute(chatId, openSearch = true)) {
+                            popUpTo(BartaRoutes.chatRoute(chatId, openSearch = false)) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
+                )
+            }
+
+            composable(
+                route = BartaRoutes.CHAT_MEDIA_GALLERY,
+                arguments = listOf(navArgument("chatId") { type = NavType.StringType })
+            ) { backStackEntry ->
+                val chatId = backStackEntry.arguments?.getString("chatId").orEmpty()
+                val chatViewModel: ChatViewModel = viewModel(
+                    key = "chat_${uid}_$chatId",
+                    factory = viewModelFactory {
+                        initializer {
+                            val app = checkNotNull(this[APPLICATION_KEY]) {
+                                "APPLICATION_KEY missing from CreationExtras"
+                            }
+                            val databaseId = app.getString(R.string.firestore_database_id)
+                            val db = FirebaseFirestore.getInstance(databaseId)
+                            ChatViewModel(BartaRepository(db), chatId, uid)
+                        }
+                    }
+                )
+                ChatMediaGalleryScreen(
+                    viewModel = chatViewModel,
+                    onBack = { navController.popBackStack() },
+                    onRequestVideoPip = onRequestVideoPip
                 )
             }
 
@@ -781,13 +1010,62 @@ private fun AuthenticatedBartaApp(
             composable(BartaRoutes.SETTINGS) {
                 SettingsScreen(
                     viewModel = mainViewModel,
+                    currentUserId = uid,
+                    firestore = dbInstance,
+                    accountRepository = accountRepository,
                     latestRelease = latestRelease,
                     isAppOwner = isOwnerUser,
                     appUpdateRepository = appUpdateRepo,
                     onShowUpdateDialog = { showUpdateDialog = true },
                     onBack = { navController.popBackStack() },
                     onOpenProfile = { navController.navigate(BartaRoutes.PROFILE) },
-                    onOpenChatAppearance = { navController.navigate(BartaRoutes.CHAT_APPEARANCE) }
+                    onOpenChatAppearance = { navController.navigate(BartaRoutes.CHAT_APPEARANCE) },
+                    onOpenReactionSettings = { navController.navigate(BartaRoutes.REACTION_SETTINGS) },
+                    onOpenChatAlertAnimation = { navController.navigate(BartaRoutes.CHAT_ALERT_ANIMATION) },
+                    onOpenPrivacySecurity = { navController.navigate(BartaRoutes.PRIVACY_SECURITY) },
+                    onOpenBlockedUsers = { navController.navigate(BartaRoutes.BLOCKED_USERS) },
+                    onOpenDevices = { navController.navigate(BartaRoutes.DEVICES) }
+                )
+            }
+
+            composable(BartaRoutes.REACTION_SETTINGS) {
+                ReactionSettingsScreen(
+                    firestore = dbInstance,
+                    currentUserId = uid,
+                    onBack = { navController.popBackStack() },
+                    onOpenChatAlertAnimation = { navController.navigate(BartaRoutes.CHAT_ALERT_ANIMATION) }
+                )
+            }
+
+            composable(BartaRoutes.CHAT_ALERT_ANIMATION) {
+                ChatAlertAnimationSettingsScreen(
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(BartaRoutes.PRIVACY_SECURITY) {
+                PrivacySecurityScreen(
+                    mainViewModel = mainViewModel,
+                    accountRepository = accountRepository,
+                    onBack = { navController.popBackStack() },
+                    onOpenBlockedUsers = { navController.navigate(BartaRoutes.BLOCKED_USERS) },
+                    onOpenDevices = { navController.navigate(BartaRoutes.DEVICES) }
+                )
+            }
+
+            composable(BartaRoutes.BLOCKED_USERS) {
+                BlockedContactsScreen(
+                    currentUserId = uid,
+                    accountRepository = accountRepository,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(BartaRoutes.DEVICES) {
+                DevicesSessionsScreen(
+                    currentUserId = uid,
+                    accountRepository = accountRepository,
+                    onBack = { navController.popBackStack() }
                 )
             }
 

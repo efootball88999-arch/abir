@@ -220,6 +220,26 @@ class CallViewModel(
         }
     }
 
+    fun setPrivacyProtection(enabled: Boolean) {
+        val call = (callState.value as? UiState.Success)?.data ?: return
+        if (call.status !in listOf(CallStatus.RINGING.raw, CallStatus.CONNECTED.raw)) return
+        if (call.privacyProtectionByUid[currentUserId] == enabled) return
+        viewModelScope.launch {
+            repository.updateCallPrivacyProtection(callId, currentUserId, enabled)
+        }
+    }
+
+    fun reportScreenshotAttempt() {
+        val call = (callState.value as? UiState.Success)?.data ?: return
+        if (call.status !in listOf(CallStatus.RINGING.raw, CallStatus.CONNECTED.raw)) return
+        val myName = (profileState.value as? UiState.Success)?.data?.displayName.orEmpty()
+            .ifBlank { if (call.callerId == currentUserId) call.callerName else call.calleeName }
+            .ifBlank { "Participant" }
+        viewModelScope.launch {
+            repository.reportCallScreenshotAttempt(callId, currentUserId, myName)
+        }
+    }
+
     // --- WebRTC Signaling ---
 
     fun sendOfferSdp(sdp: String) {

@@ -140,22 +140,34 @@ import com.example.model.ChatMessage
 import com.example.model.UiState
 import com.example.model.UserHandle
 import com.example.model.formatLastActiveLabel
+import com.example.reactions.ReactionSoundEngine
 import com.example.settings.AppSettingsStore
 import com.example.settings.ChatAppearanceConfig
 import com.example.settings.ChatCustomizationStore
 import com.example.settings.ChatTranslateLanguage
 import com.example.settings.ChatWallpaperStore
 import com.example.settings.ChatWallpaperTheme
+import com.example.settings.ReactionSettingsStore
 import com.example.ui.components.BartaAvatar
 import com.example.ui.components.BlinkingEyeSeenIcon
 import com.example.ui.components.CreatePollDialog
+import com.example.ui.components.EmojiReactionBar
 import com.example.ui.components.ForwardMessageSheet
 import com.example.ui.components.FullScreenMediaViewerDialog
 import com.example.ui.components.MediaPreviewSendDialog
+import com.example.ui.components.MessageReactionPills
 import com.example.ui.components.MessageVoiceReader
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Share
+import com.example.media.DownloadState
+import com.example.settings.MediaUploadQuality
 import com.example.ui.components.PollMessageBubble
+import com.example.ui.components.ReactionAnimationOverlay
+import com.example.ui.components.ReactionBurstEvent
 import com.example.ui.components.StyledBubbleContainer
 import com.example.ui.components.VoiceMessageBubble
+import com.example.ui.components.fileIconForMimeOrName
 import com.example.ui.components.formatMessageTimeOnly
 import com.example.ui.components.resolveBubbleVisuals
 import com.example.ui.components.toVerticalAlignment
@@ -181,7 +193,11 @@ fun ChatRoomScreen(
     onBack: () -> Unit,
     onOpenCall: (String) -> Unit,
     onOpenSecretChat: (String) -> Unit = {},
-    onOpenCustomizeChat: () -> Unit = {}
+    onOpenCustomizeChat: () -> Unit = {},
+    onOpenProfileInfo: () -> Unit = {},
+    onOpenMediaGallery: () -> Unit = {},
+    onRequestVideoPip: (() -> Unit)? = null,
+    initialOpenSearch: Boolean = false
 ) {
     val context = LocalContext.current
     val chatState by viewModel.chatState.collectAsStateWithLifecycle()
@@ -194,6 +210,7 @@ fun ChatRoomScreen(
     val pendingMedia by viewModel.pendingMedia.collectAsStateWithLifecycle()
     val uploadProgressPercent by viewModel.uploadProgressPercent.collectAsStateWithLifecycle()
     val appSettings by AppSettingsStore.settings.collectAsStateWithLifecycle()
+    val reactionSettings by ReactionSettingsStore.settings.collectAsStateWithLifecycle()
     val globalAppearance by ChatCustomizationStore.globalConfig.collectAsStateWithLifecycle()
     val chatOverrides by ChatCustomizationStore.perChatOverrides.collectAsStateWithLifecycle()
 
@@ -214,8 +231,9 @@ fun ChatRoomScreen(
     var showAiLangPicker by remember { mutableStateOf(false) }
     var translatedDialogState by remember { mutableStateOf<Pair<String, String>?>(null) }
     var isTranslatingMessageDialog by remember { mutableStateOf(false) }
-    var isSearchOpen by remember { mutableStateOf(false) }
+    var isSearchOpen by remember(initialOpenSearch) { mutableStateOf(initialOpenSearch) }
     var messageSearchQuery by remember { mutableStateOf("") }
+    var activeReactionBurst by remember { mutableStateOf<ReactionBurstEvent?>(null) }
     var actionTargetMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var forwardTargetMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
@@ -327,6 +345,14 @@ fun ChatRoomScreen(
         }
     }
 
+    val filePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.prepareMediaUri(context, uri, MediaHint.FILE, MediaUploadQuality.ORIGINAL)
+        }
+    }
+
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
@@ -409,13 +435,50 @@ fun ChatRoomScreen(
         }
     }
 
+    val activeChatForFilter = (chatState as? UiState.Success)?.data
+    val clearedCutoffMs = activeChatForFilter?.clearedAtFor(currentUserId) ?: 0L
     val rawMessages = (messagesState as? UiState.Success)?.data.orEmpty()
-    val messageList = remember(rawMessages, messageSearchQuery, isSearchOpen) {
+    val visibleMessages = remember(rawMessages, clearedCutoffMs) {
+        if (clearedCutoffMs <= 0L) rawMessages
+        else rawMessages.filter { (it.createdAt?.toDate()?.time ?: Long.MAX_VALUE) > clearedCutoffMs }
+    }
+    val messageList = remember(visibleMessages, messageSearchQuery, isSearchOpen) {
         val q = messageSearchQuery.trim().lowercase()
-        if (!isSearchOpen || q.isBlank()) rawMessages
-        else rawMessages.filter { !it.deleted && it.text.lowercase().contains(q) }
+        if (!isSearchOpen || q.isBlank()) visibleMessages
+        else visibleMessages.filter { !it.deleted && it.text.lowercase().contains(q) }
     }
     val reversedMessages = remember(messageList) { messageList.asReversed() }
+
+    // Real-time reaction delta watcher: fires animation + sound ONLY for newly added/changed peer reactions
+    // after the initial snapshot is seeded (never on initial load or recomposition).
+    val seenReactionsByMsgId = remember(currentUserId) { mutableMapOf<String, Map<String, String>>() }
+    var reactionsSeeded by remember(currentUserId) { mutableStateOf(false) }
+    LaunchedEffect(rawMessages, reactionSettings) {
+        if (rawMessages.isEmpty()) return@LaunchedEffect
+        if (!reactionsSeeded) {
+            rawMessages.forEach { m -> seenReactionsByMsgId[m.id] = m.effectiveReactions() }
+            reactionsSeeded = true
+            return@LaunchedEffect
+        }
+        var newlyAddedEmoji: String? = null
+        rawMessages.forEach { m ->
+            val currentMap = m.effectiveReactions()
+            val prevMap = seenReactionsByMsgId[m.id].orEmpty()
+            currentMap.forEach { (reactorUid, emoji) ->
+                if (reactorUid != currentUserId && prevMap[reactorUid] != emoji) {
+                    newlyAddedEmoji = emoji
+                }
+            }
+            seenReactionsByMsgId[m.id] = currentMap
+        }
+        val burstEmoji = newlyAddedEmoji
+        if (burstEmoji != null) {
+            if (reactionSettings.animationsEnabled && reactionSettings.isEmojiEnabled(burstEmoji)) {
+                activeReactionBurst = ReactionBurstEvent(emoji = burstEmoji)
+            }
+            ReactionSoundEngine.playReactionSound(burstEmoji, reactionSettings)
+        }
+    }
     val newestMessage = reversedMessages.firstOrNull()
     val newestMessageId = newestMessage?.id
     var lastSeenNewestId by remember { mutableStateOf<String?>(null) }
@@ -479,7 +542,14 @@ fun ChatRoomScreen(
                         }
                     },
                     title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onOpenProfileInfo)
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
+                                .testTag("chat_header_profile_button"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             BartaAvatar(
                                 name = chatTitle,
                                 colorHex = chatColorHex,
@@ -562,6 +632,22 @@ fun ChatRoomScreen(
                                 onDismissRequest = { showChatMoreMenu = false },
                                 shape = RectangleShape
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text("Profile & Chat Info") },
+                                    leadingIcon = { Icon(Icons.Filled.EmojiEmotions, contentDescription = null) },
+                                    onClick = {
+                                        showChatMoreMenu = false
+                                        onOpenProfileInfo()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Media & Files Gallery") },
+                                    leadingIcon = { Icon(Icons.Filled.PhotoLibrary, contentDescription = null) },
+                                    onClick = {
+                                        showChatMoreMenu = false
+                                        onOpenMediaGallery()
+                                    }
+                                )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.action_search)) },
                                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
@@ -828,6 +914,21 @@ fun ChatRoomScreen(
                                             onClick = {
                                                 if (!msg.deleted && msg.messageType != "system") {
                                                     actionTargetMessage = msg
+                                                }
+                                            },
+                                            peerHandlesByUid = peerHandlesByUid,
+                                            myDisplayName = myDisplayName,
+                                            onLoadChunks = { targetMsg, onPct ->
+                                                viewModel.loadVideoChunks(context, targetMsg, onPct)
+                                            },
+                                            onToggleMyReaction = { emoji ->
+                                                val prev = msg.myReactionFor(currentUserId)
+                                                viewModel.toggleReaction(msg, emoji)
+                                                if (prev != emoji) {
+                                                    if (reactionSettings.animationsEnabled && reactionSettings.isEmojiEnabled(emoji)) {
+                                                        activeReactionBurst = ReactionBurstEvent(emoji = emoji)
+                                                    }
+                                                    ReactionSoundEngine.playReactionSound(emoji, reactionSettings)
                                                 }
                                             }
                                         )
@@ -1259,13 +1360,20 @@ fun ChatRoomScreen(
                     }
                 }
             }
+
+            // Full-chat synchronized animated emoji reaction overlay
+            ReactionAnimationOverlay(
+                event = activeReactionBurst,
+                settings = reactionSettings,
+                onFinished = { activeReactionBurst = null },
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 
     actionTargetMessage?.let { target ->
         val isMine = target.senderId == currentUserId
         val isStarred = currentUserId in target.starredByUids
-        val reactions = listOf("❤️", "👍", "😂", "😮", "😢", "🙏")
 
         ModalBottomSheet(
             onDismissRequest = { actionTargetMessage = null },
@@ -1278,26 +1386,20 @@ fun ChatRoomScreen(
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    reactions.forEach { emoji ->
-                        Surface(
-                            onClick = {
-                                viewModel.toggleReaction(target, emoji)
-                                actionTargetMessage = null
-                            },
-                            shape = CircleShape,
-                            color = if (target.reaction == emoji) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(text = emoji, style = MaterialTheme.typography.titleLarge)
+                EmojiReactionBar(
+                    selectedEmoji = target.myReactionFor(currentUserId),
+                    onSelectEmoji = { emoji ->
+                        val prev = target.myReactionFor(currentUserId)
+                        viewModel.toggleReaction(target, emoji)
+                        if (prev != emoji) {
+                            if (reactionSettings.animationsEnabled && reactionSettings.isEmojiEnabled(emoji)) {
+                                activeReactionBurst = ReactionBurstEvent(emoji = emoji)
                             }
+                            ReactionSoundEngine.playReactionSound(emoji, reactionSettings)
                         }
+                        actionTargetMessage = null
                     }
-                }
+                )
 
                 Spacer(modifier = Modifier.height(4.dp))
 
@@ -1319,35 +1421,45 @@ fun ChatRoomScreen(
                         }
                     )
                 }
-                if (target.messageType == "voice" || target.messageType == "video") {
+                if (target.messageType in listOf("voice", "video", "image", "file", "document")) {
                     SheetActionRow(
                         icon = Icons.Filled.Download,
-                        label = if (target.messageType == "video") {
-                            stringResource(R.string.media_download_video_action)
-                        } else {
-                            stringResource(R.string.media_download_audio_action)
+                        label = when (target.messageType) {
+                            "video" -> "Download Original Video"
+                            "image" -> "Download Original Photo"
+                            "voice" -> stringResource(R.string.media_download_audio_action)
+                            else -> "Download File"
                         },
                         tint = MaterialTheme.colorScheme.primary,
                         onClick = {
                             actionTargetMessage = null
                             scope.launch {
-                                val res = if (target.messageType == "video") {
-                                    MediaDownloadHelper.saveVideoMessage(
+                                val feedback: Result<String> = when (target.messageType) {
+                                    "video" -> MediaDownloadHelper.saveVideoMessage(
                                         context = context,
                                         message = target,
                                         onLoadVideoChunks = { msg, onPct ->
                                             viewModel.loadVideoChunks(context, msg, onPct)
                                         }
-                                    )
-                                } else {
-                                    MediaDownloadHelper.saveVoiceMessage(context, target)
+                                    ).map { savedVideoToast }
+                                    "image" -> MediaDownloadHelper.saveOriginalPhoto(
+                                        context = context,
+                                        message = target,
+                                        onLoadChunks = { msg, onPct ->
+                                            viewModel.loadVideoChunks(context, msg, onPct)
+                                        }
+                                    ).map { "Saved original photo to ${it.savedLocation}" }
+                                    "voice" -> MediaDownloadHelper.saveVoiceMessage(context, target).map { savedAudioToast }
+                                    else -> MediaDownloadHelper.saveDocumentOrFile(
+                                        context = context,
+                                        message = target,
+                                        onLoadChunks = { msg, onPct ->
+                                            viewModel.loadVideoChunks(context, msg, onPct)
+                                        }
+                                    ).map { "Saved file to ${it.savedLocation}" }
                                 }
-                                res
-                                    .onSuccess {
-                                        snackbarHostState.showSnackbar(
-                                            if (target.messageType == "video") savedVideoToast else savedAudioToast
-                                        )
-                                    }
+                                feedback
+                                    .onSuccess { msgText -> snackbarHostState.showSnackbar(msgText) }
                                     .onFailure { err ->
                                         snackbarHostState.showSnackbar(err.localizedMessage ?: downloadFailedToast)
                                     }
@@ -1505,6 +1617,15 @@ fun ChatRoomScreen(
                     onClick = { launchCameraCapture(isVideo = true) }
                 )
                 SheetActionRow(
+                    icon = Icons.Filled.AttachFile,
+                    label = "Document / File (PDF, DOC, XLS, ZIP…)",
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = {
+                        showAttachSheet = false
+                        filePickerLauncher.launch(arrayOf("*/*"))
+                    }
+                )
+                SheetActionRow(
                     icon = Icons.Filled.Poll,
                     label = stringResource(R.string.attach_create_poll),
                     tint = MaterialTheme.colorScheme.primary,
@@ -1547,12 +1668,16 @@ fun ChatRoomScreen(
             media = media,
             isSending = isSending,
             uploadProgressPercent = uploadProgressPercent,
+            onSwitchQuality = { quality ->
+                viewModel.switchPendingMediaQuality(context, quality)
+            },
             onDismiss = viewModel::clearPendingMedia,
             onSend = { caption ->
                 viewModel.sendPendingMedia(
                     caption = caption,
                     autoTranslate = appSettings.aiChatTranslateEnabled,
-                    targetLang = appSettings.aiChatTargetLang
+                    targetLang = appSettings.aiChatTargetLang,
+                    context = context
                 )
             }
         )
@@ -1723,11 +1848,20 @@ fun ChatRoomScreen(
     }
 
     viewingMediaMessage?.let { mediaMsg ->
+        val allPhotosInChat = (messagesState as? UiState.Success)?.data
+            .orEmpty()
+            .filter { it.messageType == "image" && !it.deleted }
         FullScreenMediaViewerDialog(
             message = mediaMsg,
+            galleryMessages = if (mediaMsg.messageType == "image" && allPhotosInChat.isNotEmpty()) {
+                allPhotosInChat
+            } else {
+                listOf(mediaMsg)
+            },
             onLoadVideoChunks = { msg, onPct ->
                 viewModel.loadVideoChunks(context, msg, onPct)
             },
+            onRequestPip = onRequestVideoPip,
             onDismiss = { viewingMediaMessage = null }
         )
     }
@@ -2026,7 +2160,11 @@ private fun MessageBubbleItem(
     onVotePoll: (Int) -> Unit,
     onVoiceDownloadResult: (Boolean, String) -> Unit,
     onMediaClick: () -> Unit,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    peerHandlesByUid: Map<String, UserHandle> = emptyMap(),
+    myDisplayName: String = "You",
+    onLoadChunks: (suspend (ChatMessage, (Int) -> Unit) -> Uri?)? = null,
+    onToggleMyReaction: (String) -> Unit = {}
 ) {
     val colors = LocalBartaColors.current
     val visuals = resolveBubbleVisuals(
@@ -2085,6 +2223,7 @@ private fun MessageBubbleItem(
     val isPhoto = message.messageType == "image" && !message.deleted
     val isVideo = message.messageType == "video" && !message.deleted
     val isVoice = message.messageType == "voice" && !message.deleted
+    val isFile = (message.messageType == "file" || message.messageType == "document") && !message.deleted
     val isPoll = message.messageType == "poll" && !message.deleted
     val mediaBitmap = remember(message.id, message.mediaBase64, message.thumbBase64, message.deleted) {
         if (message.deleted) null
@@ -2280,6 +2419,15 @@ private fun MessageBubbleItem(
                     }
                 }
 
+                if (isFile) {
+                    FileAttachmentBubble(
+                        message = message,
+                        textColor = textColor,
+                        metaColor = metaColor,
+                        onLoadChunks = onLoadChunks
+                    )
+                }
+
                 if (isVoice) {
                     VoiceMessageBubble(
                         message = message,
@@ -2299,10 +2447,11 @@ private fun MessageBubbleItem(
                 }
 
                 val showText = message.deleted ||
-                    (!isPhoto && !isVideo && !isVoice && !isPoll) ||
+                    (!isPhoto && !isVideo && !isVoice && !isPoll && !isFile) ||
                     ((isPhoto || isVideo) &&
                         message.text != "📷 ছবি" && message.text != "📷 Photo" &&
-                        message.text != "🎥 ভিডিও" && message.text != "🎥 Video")
+                        message.text != "🎥 ভিডিও" && message.text != "🎥 Video") ||
+                    (isFile && message.text.isNotBlank() && message.text != message.fileName && !message.text.startsWith("📎 "))
                 if (showText) {
                     Text(
                         text = message.text,
@@ -2401,19 +2550,164 @@ private fun MessageBubbleItem(
             }
         }
 
-        if (message.reaction.isNotBlank() && !message.deleted) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 1.dp,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+        MessageReactionPills(
+            message = message,
+            currentUserId = currentUserId,
+            peerHandlesByUid = peerHandlesByUid,
+            myDisplayName = myDisplayName,
+            onToggleMyReaction = onToggleMyReaction
+        )
+    }
+}
+
+@Composable
+private fun FileAttachmentBubble(
+    message: ChatMessage,
+    textColor: Color,
+    metaColor: Color,
+    onLoadChunks: (suspend (ChatMessage, (Int) -> Unit) -> Uri?)?
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val downloadMap by MediaDownloadHelper.downloadStates.collectAsStateWithLifecycle()
+    val dlState = downloadMap[message.id] ?: DownloadState.Idle
+
+    Surface(
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("file_bubble_${message.id}")
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = fileIconForMimeOrName(message.mediaMimeType, message.fileName),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = message.fileName.ifBlank { message.text.removePrefix("📎 ").ifBlank { "File" } },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = textColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val meta = buildList {
+                        if (message.fileSizeBytes > 0L) add(MediaAttachmentHelper.formatFileSize(message.fileSizeBytes))
+                        val ext = message.fileName.substringAfterLast('.', "").uppercase()
+                        if (ext.isNotBlank() && ext.length <= 6) add(ext)
+                        if (message.isOriginalQuality) add("Original")
+                    }.joinToString(" • ")
+                    Text(
+                        text = meta.ifBlank { message.mediaMimeType.ifBlank { "Document" } },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = metaColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                when (dlState) {
+                    is DownloadState.Downloading -> Box(
+                        modifier = Modifier.size(48.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            progress = { (dlState.percent / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.size(26.dp),
+                            strokeWidth = 2.5.dp
+                        )
+                        Text(
+                            text = "${dlState.percent}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = textColor
+                        )
+                    }
+                    is DownloadState.Complete -> IconButton(
+                        onClick = { MediaDownloadHelper.openDownloadedFile(context, dlState) },
+                        modifier = Modifier.testTag("file_open_${message.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = "Open downloaded file",
+                            tint = Color(0xFF10B981)
+                        )
+                    }
+                    else -> IconButton(
+                        onClick = {
+                            scope.launch {
+                                MediaDownloadHelper.saveDocumentOrFile(context, message, onLoadChunks)
+                                    .onSuccess { done ->
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "Saved to ${done.savedLocation}",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                    .onFailure { err ->
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            err.localizedMessage ?: "Download failed",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                            }
+                        },
+                        modifier = Modifier.testTag("file_download_${message.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Download,
+                            contentDescription = "Download file",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+            if (dlState is DownloadState.Downloading) {
+                Spacer(modifier = Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { (dlState.percent / 100f).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else if (dlState is DownloadState.Complete) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 4.dp)
+                ) {
+                    TextButton(onClick = { MediaDownloadHelper.openDownloadedFile(context, dlState) }) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Open")
+                    }
+                    TextButton(onClick = { MediaDownloadHelper.shareDownloadedFile(context, dlState) }) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Share")
+                    }
+                }
+            } else if (dlState is DownloadState.Failed) {
                 Text(
-                    text = message.reaction,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    text = dlState.message,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 4.dp)
                 )
             }
         }
     }
 }
+

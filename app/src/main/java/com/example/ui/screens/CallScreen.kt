@@ -59,11 +59,13 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -75,6 +77,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -121,6 +124,7 @@ import com.example.model.CallSession
 import com.example.model.CallStatus
 import com.example.model.UiState
 import com.example.settings.AppSettingsStore
+import com.example.settings.PrivacySecurityStore
 import com.example.settings.TranslateLanguage
 import com.example.settings.VideoCallResolution
 import com.example.ui.components.BartaAvatar
@@ -425,14 +429,29 @@ private fun ActiveCallContent(
     val isCleanVideoMode = isTwoPartyConnected && isVideoCall && !isIncomingRinging
     var showVideoControls by remember { mutableStateOf(false) }
     var showResolutionDialog by remember { mutableStateOf(false) }
+    var showPrivacyDialog by remember { mutableStateOf(false) }
+    val privacyConfig by PrivacySecurityStore.config.collectAsStateWithLifecycle()
+    val myProtected = call.isPrivacyProtectedBy(currentUserId)
+    val peerProtected = call.memberUids.any { it != currentUserId && call.isPrivacyProtectedBy(it) }
+    val anyProtected = call.isPrivacyProtected()
+    var hasSyncedInitialPrivacy by remember(call.id) { mutableStateOf(false) }
+
+    LaunchedEffect(call.id, isVideoCall, isCallConnected) {
+        if (isVideoCall && isCallConnected && !hasSyncedInitialPrivacy) {
+            hasSyncedInitialPrivacy = true
+            if (privacyConfig.videoCallScreenshotProtectionEnabled && !myProtected) {
+                viewModel.setPrivacyProtection(true)
+            }
+        }
+    }
 
     LaunchedEffect(isCleanVideoMode) {
         if (isCleanVideoMode) {
             showVideoControls = false
         }
     }
-    LaunchedEffect(showVideoControls, isCleanVideoMode, showResolutionDialog) {
-        if (isCleanVideoMode && showVideoControls && !showResolutionDialog) {
+    LaunchedEffect(showVideoControls, isCleanVideoMode, showResolutionDialog, showPrivacyDialog) {
+        if (isCleanVideoMode && showVideoControls && !showResolutionDialog && !showPrivacyDialog) {
             delay(3500L)
             showVideoControls = false
         }
@@ -980,7 +999,7 @@ private fun ActiveCallContent(
                 }
             }
 
-            // Icon-only top minimize + add person bar when user taps video
+            // Icon-only top minimize + add person + live privacy protection badge
             AnimatedVisibility(
                 visible = showVideoControls,
                 enter = fadeIn(),
@@ -990,7 +1009,10 @@ private fun ActiveCallContent(
                     .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     CallControlButton(
                         icon = Icons.Filled.PictureInPictureAlt,
                         contentDescription = stringResource(R.string.call_minimize_cd),
@@ -1005,6 +1027,37 @@ private fun ActiveCallContent(
                         onClick = { showAddParticipantDialog = true },
                         testTag = "call_add_person_button"
                     )
+                    Surface(
+                        color = if (anyProtected) Color(0xFF10B981).copy(alpha = 0.88f) else Color.Black.copy(alpha = 0.58f),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .border(
+                                1.dp,
+                                if (anyProtected) Color(0xFF6EE7B7) else Color.White.copy(alpha = 0.3f),
+                                RoundedCornerShape(16.dp)
+                            )
+                            .clickable { showPrivacyDialog = true }
+                            .testTag("call_privacy_status_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (anyProtected) Icons.Filled.Shield else Icons.Outlined.Shield,
+                                contentDescription = "Privacy protection status",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (anyProtected) "Protected" else "Unprotected",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1058,6 +1111,19 @@ private fun ActiveCallContent(
                             isActive = selectedResolution != VideoCallResolution.AUTO,
                             onClick = { showResolutionDialog = true },
                             testTag = "call_resolution_button"
+                        )
+                        CallControlButton(
+                            icon = if (myProtected) Icons.Filled.Shield else Icons.Outlined.Shield,
+                            contentDescription = "Toggle screenshot protection",
+                            isActive = myProtected,
+                            onClick = {
+                                val next = !myProtected
+                                viewModel.setPrivacyProtection(next)
+                                PrivacySecurityStore.update(context) {
+                                    it.copy(videoCallScreenshotProtectionEnabled = next)
+                                }
+                            },
+                            testTag = "call_privacy_toggle_button"
                         )
                         CallControlButton(
                             icon = if (localMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
@@ -1207,6 +1273,37 @@ private fun ActiveCallContent(
                                         .padding(horizontal = 7.dp, vertical = 2.dp)
                                         .testTag("call_full_hd_badge")
                                 )
+                            }
+                            Surface(
+                                color = if (anyProtected) Color(0xFF10B981).copy(alpha = 0.34f) else Color.White.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .border(
+                                        1.dp,
+                                        if (anyProtected) Color(0xFF6EE7B7) else Color.White.copy(alpha = 0.35f),
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable { showPrivacyDialog = true }
+                                    .testTag("call_privacy_status_badge")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (anyProtected) Icons.Filled.Shield else Icons.Outlined.Shield,
+                                        contentDescription = "Privacy protection status",
+                                        tint = if (anyProtected) Color(0xFF6EE7B7) else Color.White.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = if (anyProtected) "Protected" else "Unprotected",
+                                        color = if (anyProtected) Color(0xFF6EE7B7) else Color.White.copy(alpha = 0.85f),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
@@ -1497,6 +1594,21 @@ private fun ActiveCallContent(
                                     testTag = "call_flip_camera_button"
                                 )
                             }
+                            if (isVideoCall) {
+                                CallControlButton(
+                                    icon = if (myProtected) Icons.Filled.Shield else Icons.Outlined.Shield,
+                                    contentDescription = "Toggle screenshot protection",
+                                    isActive = myProtected,
+                                    onClick = {
+                                        val next = !myProtected
+                                        viewModel.setPrivacyProtection(next)
+                                        PrivacySecurityStore.update(context) {
+                                            it.copy(videoCallScreenshotProtectionEnabled = next)
+                                        }
+                                    },
+                                    testTag = "call_privacy_toggle_button_normal"
+                                )
+                            }
                             CallControlButton(
                                 icon = if (localMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
                                 contentDescription = stringResource(R.string.call_mute_cd),
@@ -1653,6 +1765,108 @@ private fun ActiveCallContent(
             confirmButton = {
                 TextButton(onClick = { showResolutionDialog = false }) {
                     Text(stringResource(R.string.cancel_button))
+                }
+            }
+        )
+    }
+
+    if (showPrivacyDialog) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyDialog = false },
+            shape = RectangleShape,
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (anyProtected) Icons.Filled.Shield else Icons.Outlined.Shield,
+                        contentDescription = null,
+                        tint = if (anyProtected) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Call Screenshot Protection",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Protect this video call",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (myProtected) {
+                                    "FLAG_SECURE active on your screen"
+                                } else {
+                                    "Screenshots & recordings allowed"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = myProtected,
+                            onCheckedChange = { enabled ->
+                                viewModel.setPrivacyProtection(enabled)
+                                PrivacySecurityStore.update(context) {
+                                    it.copy(videoCallScreenshotProtectionEnabled = enabled)
+                                }
+                            },
+                            modifier = Modifier.testTag("call_privacy_dialog_switch")
+                        )
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        shape = RectangleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Live Status",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "You: ${if (myProtected) "Protected (ON)" else "Unprotected (OFF)"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (myProtected) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "$peerName: ${if (peerProtected) "Protected (ON)" else "Unprotected (OFF)"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (peerProtected) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Overall Call: ${if (anyProtected) "Protected" else "Standard"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (anyProtected) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    Text(
+                        text = "When enabled, Android blocks screenshots and screen recordings inside the call screen and alerts the other participant when supported (Android 14+). Captures made with external cameras, rooted devices, or unsupported OS versions cannot be 100% blocked.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPrivacyDialog = false }) {
+                    Text("OK")
                 }
             }
         )

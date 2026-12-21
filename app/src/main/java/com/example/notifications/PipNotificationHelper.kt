@@ -76,10 +76,11 @@ object PipNotificationHelper {
         val bgChannel = NotificationChannel(
             CHANNEL_BACKGROUND,
             localized.getString(R.string.notif_channel_bg),
-            NotificationManager.IMPORTANCE_LOW
+            NotificationManager.IMPORTANCE_MIN
         ).apply {
             setShowBadge(false)
             enableVibration(false)
+            setSound(null, null)
         }
 
         manager.createNotificationChannel(msgChannel)
@@ -117,10 +118,18 @@ object PipNotificationHelper {
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(localized.getString(R.string.notif_bg_title))
             .setContentText(localized.getString(R.string.notif_bg_body))
+            .setSilent(true)
             .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
             .setContentIntent(contentPending)
             .build()
+    }
+
+    fun cancelBackgroundNotification(context: Context) {
+        try {
+            NotificationManagerCompat.from(context).cancel(BG_SERVICE_NOTIFICATION_ID)
+        } catch (_: Throwable) {
+        }
     }
 
     fun showMessageNotification(

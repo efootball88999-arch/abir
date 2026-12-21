@@ -50,6 +50,17 @@ enum class CallStatus(val raw: String) {
     }
 }
 
+enum class PrivacyVisibility(val raw: String, val label: String) {
+    EVERYONE("everyone", "Everyone"),
+    CONTACTS("contacts", "My Contacts"),
+    NOBODY("nobody", "Nobody");
+
+    companion object {
+        fun fromRaw(raw: String?): PrivacyVisibility =
+            entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: EVERYONE
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class UserProfile(
@@ -62,6 +73,13 @@ data class UserProfile(
     val avatarColorHex: String = "#4F46E5",
     val photoUrl: String = "",
     val photoBase64: String = "",
+    val coverPhotoBase64: String = "",
+    val lastSeenPrivacy: String = PrivacyVisibility.EVERYONE.raw,
+    val onlinePrivacy: String = PrivacyVisibility.EVERYONE.raw,
+    val photoPrivacy: String = PrivacyVisibility.EVERYONE.raw,
+    val bioPrivacy: String = PrivacyVisibility.EVERYONE.raw,
+    val messagePermission: String = PrivacyVisibility.EVERYONE.raw,
+    val twoStepEnabled: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -76,14 +94,31 @@ data class UserHandle(
     val about: String = "",
     val avatarColorHex: String = "#4F46E5",
     val photoBase64: String = "",
+    val coverPhotoBase64: String = "",
+    val lastSeenPrivacy: String = PrivacyVisibility.EVERYONE.raw,
+    val onlinePrivacy: String = PrivacyVisibility.EVERYONE.raw,
+    val photoPrivacy: String = PrivacyVisibility.EVERYONE.raw,
+    val bioPrivacy: String = PrivacyVisibility.EVERYONE.raw,
+    val messagePermission: String = PrivacyVisibility.EVERYONE.raw,
     @ServerTimestamp val lastSeenAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun isOnlineNow(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (onlinePrivacy == PrivacyVisibility.NOBODY.raw) return false
         val atMillis = lastSeenAt?.toDate()?.time ?: return false
         return (nowMillis - atMillis) in 0L..120_000L
     }
+
+    fun visibleLastSeenMillis(): Long =
+        if (lastSeenPrivacy == PrivacyVisibility.NOBODY.raw) 0L
+        else lastSeenAt?.toDate()?.time ?: 0L
+
+    fun visibleBio(): String =
+        if (bioPrivacy == PrivacyVisibility.NOBODY.raw) "" else about
+
+    fun visiblePhotoBase64(): String =
+        if (photoPrivacy == PrivacyVisibility.NOBODY.raw) "" else photoBase64
 }
 
 fun formatLastActiveLabel(lastSeenMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
@@ -161,6 +196,12 @@ data class Chat(
     val wallpaperTheme: String = "",
     val wallpaperBase64: String = "",
     val wallpaperUpdatedBy: String = "",
+    val archivedByUids: List<String> = emptyList(),
+    val mutedByUids: List<String> = emptyList(),
+    val chatTheme: String = "",
+    val bubbleStyle: String = "",
+    val customNotifSound: String = "",
+    val clearedAtByUid: Map<String, Long> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -190,6 +231,12 @@ data class Chat(
     }
 
     fun isPinnedBy(uid: String): Boolean = uid in pinnedByUids
+
+    fun isArchivedBy(uid: String): Boolean = uid in archivedByUids
+
+    fun isMutedBy(uid: String): Boolean = uid in mutedByUids
+
+    fun clearedAtFor(uid: String): Long = clearedAtByUid[uid] ?: 0L
 
     fun peerUidFor(currentUid: String): String? {
         if (kind() != ChatKind.DIRECT) return null
@@ -223,10 +270,20 @@ data class ChatMessage(
     val mediaDurationMs: Long = 0L,
     val videoChunkCount: Int = 0,
     val localMediaUri: String = "",
+    val fileName: String = "",
+    val fileSizeBytes: Long = 0L,
+    val mediaWidth: Int = 0,
+    val mediaHeight: Int = 0,
+    val mediaBitrate: Long = 0L,
+    val mediaFps: Float = 0f,
+    val mediaChecksumSha256: String = "",
+    val isOriginalQuality: Boolean = false,
+    val uploadComplete: Boolean = true,
     val replyToMessageId: String = "",
     val replyToSenderName: String = "",
     val replyToText: String = "",
     val reaction: String = "",
+    val reactions: Map<String, String> = emptyMap(),
     val pollOptions: List<String> = emptyList(),
     val pollVotes: Map<String, Int> = emptyMap(),
     val starredByUids: List<String> = emptyList(),
@@ -235,7 +292,28 @@ data class ChatMessage(
     val deleted: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    /** Returns the merged user->emoji map, staying backward-compatible with legacy single `reaction`. */
+    fun effectiveReactions(): Map<String, String> {
+        if (reactions.isNotEmpty()) return reactions.filterValues { it.isNotBlank() }
+        if (reaction.isNotBlank()) return mapOf("_legacy" to reaction)
+        return emptyMap()
+    }
+
+    /** Returns sorted list of (emoji, count) pairs descending by count. */
+    fun reactionCounts(): List<Pair<String, Int>> {
+        val map = effectiveReactions()
+        if (map.isEmpty()) return emptyList()
+        return map.values.groupingBy { it }.eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .map { it.key to it.value }
+    }
+
+    fun myReactionFor(uid: String): String =
+        reactions[uid]?.takeIf { it.isNotBlank() }
+            ?: if (reactions.isEmpty()) reaction else ""
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -287,6 +365,10 @@ data class CallSession(
     val mediaMode: String = "webrtc",
     val invitedUids: List<String> = emptyList(),
     val participantNames: Map<String, String> = emptyMap(),
+    val privacyProtectionByUid: Map<String, Boolean> = emptyMap(),
+    val lastScreenshotAlertByUid: String = "",
+    val lastScreenshotAlertByName: String = "",
+    val lastScreenshotAlertAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -294,6 +376,10 @@ data class CallSession(
     fun callStatus(): CallStatus = CallStatus.fromRaw(status)
 
     fun isSelfCall(): Boolean = callerId.isNotBlank() && callerId == calleeId && memberUids.distinct().size <= 1
+
+    fun isPrivacyProtected(): Boolean = privacyProtectionByUid.values.any { it }
+
+    fun isPrivacyProtectedBy(uid: String): Boolean = privacyProtectionByUid[uid] == true
 
     fun isIncomingFor(uid: String): Boolean =
         (calleeId == uid && callerId != uid && status == CallStatus.RINGING.raw) ||
@@ -364,3 +450,114 @@ data class CallTranslation(
     val translatedText: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
+
+enum class ReactionAnimSize(val raw: String, val label: String, val scale: Float) {
+    SMALL("small", "Small", 0.72f),
+    MEDIUM("medium", "Medium", 1.0f),
+    LARGE("large", "Large", 1.38f);
+
+    companion object {
+        fun fromRaw(raw: String?): ReactionAnimSize =
+            entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: MEDIUM
+    }
+}
+
+object SupportedReactions {
+    const val LIKE = "👍"
+    const val LOVE = "❤️"
+    const val HAHA = "😂"
+    const val WOW = "😮"
+    const val SAD = "😢"
+    const val ANGRY = "😡"
+
+    val PRIMARY = listOf(LIKE, LOVE, HAHA, WOW, SAD, ANGRY)
+    val EXTRA = listOf("🙏", "🔥", "🎉", "👏", "🥰", "🤝", "💯", "✨", "😎", "🤔")
+
+    fun labelFor(emoji: String): String = when (emoji) {
+        LIKE -> "Like"
+        LOVE -> "Love"
+        HAHA -> "Haha"
+        WOW -> "Wow"
+        SAD -> "Sad"
+        ANGRY -> "Angry"
+        else -> "React"
+    }
+
+    fun keyFor(emoji: String): String = when (emoji) {
+        LIKE -> "like"
+        LOVE -> "love"
+        HAHA -> "haha"
+        WOW -> "wow"
+        SAD -> "sad"
+        ANGRY -> "angry"
+        else -> "other"
+    }
+}
+
+data class ReactionSettings(
+    val animationsEnabled: Boolean = true,
+    val soundEnabled: Boolean = true,
+    val durationSeconds: Float = 2.0f,
+    val size: ReactionAnimSize = ReactionAnimSize.MEDIUM,
+    val soundVolume: Float = 0.8f,
+    val enabledEmojis: Map<String, Boolean> = mapOf(
+        "like" to true,
+        "love" to true,
+        "haha" to true,
+        "wow" to true,
+        "sad" to true,
+        "angry" to true,
+        "other" to true
+    )
+) {
+    fun isEmojiEnabled(emoji: String): Boolean {
+        if (!animationsEnabled) return false
+        val key = SupportedReactions.keyFor(emoji)
+        return enabledEmojis[key] ?: true
+    }
+
+    companion object {
+        val DURATION_OPTIONS = listOf(0.5f, 1.0f, 2.0f, 3.0f, 5.0f, 10.0f)
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UserSession(
+    @DocumentId val id: String = "",
+    val ownerId: String = "",
+    val deviceId: String = "",
+    val deviceName: String = "",
+    val osVersion: String = "",
+    val appVersion: String = "",
+    val revoked: Boolean = false,
+    @ServerTimestamp val lastActiveAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BlockedUserRecord(
+    @DocumentId val id: String = "",
+    val ownerId: String = "",
+    val blockedUid: String = "",
+    val displayName: String = "",
+    val handle: String = "",
+    val avatarColorHex: String = "#4F46E5",
+    val restricted: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ReportRecord(
+    @DocumentId val id: String = "",
+    val reporterId: String = "",
+    val targetUid: String = "",
+    val chatId: String = "",
+    val reason: String = "",
+    val details: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+

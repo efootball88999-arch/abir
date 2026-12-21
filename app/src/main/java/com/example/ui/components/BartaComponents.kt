@@ -185,15 +185,23 @@ fun BartaAvatar(
             }
         }
         if (isOnline && chatKind != ChatKind.SELF && chatKind != ChatKind.GROUP) {
+            val dotSize = (size * 0.30f).coerceIn(12.dp, 20.dp)
             Box(
                 modifier = Modifier
-                    .size((size * 0.27f).coerceIn(10.dp, 18.dp))
+                    .size(dotSize)
                     .align(Alignment.BottomEnd)
+                    .background(
+                        color = if (colors.isDark) Color(0xFF141826) else Color.White,
+                        shape = CircleShape
+                    )
+                    .border(
+                        width = 0.5.dp,
+                        color = Color.Black.copy(alpha = if (colors.isDark) 0.25f else 0.08f),
+                        shape = CircleShape
+                    )
+                    .padding(2.5.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(2.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF10B981))
+                    .background(Color(0xFF22C55E))
             )
         }
     }

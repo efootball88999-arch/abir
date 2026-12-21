@@ -229,18 +229,29 @@ enum class ChatTranslateLanguage(
     }
 }
 
+enum class MediaUploadQuality(val raw: String, val label: String) {
+    ORIGINAL("original", "Original Quality"),
+    COMPRESSED("compressed", "Compressed (Data Saver)");
+
+    companion object {
+        fun fromRaw(raw: String?): MediaUploadQuality =
+            entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: ORIGINAL
+    }
+}
+
 data class PipChatSettings(
     val language: AppLanguage = AppLanguage.EN,
     val fontSize: AppFontSize = AppFontSize.NORMAL,
     val notificationsEnabled: Boolean = true,
     val callAlertsEnabled: Boolean = true,
     val vibrationEnabled: Boolean = true,
-    val backgroundServiceEnabled: Boolean = true,
+    val backgroundServiceEnabled: Boolean = false,
     val showOnlineStatus: Boolean = true,
     val readReceiptsEnabled: Boolean = true,
     val typingIndicatorEnabled: Boolean = true,
     val enterToSend: Boolean = false,
     val autoDownloadMedia: Boolean = true,
+    val defaultUploadQuality: MediaUploadQuality = MediaUploadQuality.ORIGINAL,
     val videoResolution: VideoCallResolution = VideoCallResolution.AUTO,
     val liveTranslateEnabled: Boolean = false,
     val translateSpeakLang: TranslateLanguage = TranslateLanguage.BN,
@@ -259,11 +270,13 @@ object AppSettingsStore {
     private val KEY_CALL_ALERTS = booleanPreferencesKey("call_alerts_enabled")
     private val KEY_VIBRATION = booleanPreferencesKey("vibration_enabled")
     private val KEY_BG_SERVICE = booleanPreferencesKey("background_service_enabled")
+    private val KEY_BG_NOTIF_MIGRATED_V2 = booleanPreferencesKey("bg_notif_default_off_v2")
     private val KEY_SHOW_ONLINE = booleanPreferencesKey("show_online_status")
     private val KEY_READ_RECEIPTS = booleanPreferencesKey("read_receipts_enabled")
     private val KEY_TYPING_INDICATOR = booleanPreferencesKey("typing_indicator_enabled")
     private val KEY_ENTER_TO_SEND = booleanPreferencesKey("enter_to_send")
     private val KEY_AUTO_DOWNLOAD = booleanPreferencesKey("auto_download_media")
+    private val KEY_UPLOAD_QUALITY = stringPreferencesKey("default_upload_quality")
     private val KEY_VIDEO_RES = stringPreferencesKey("video_resolution")
     private val KEY_LIVE_TRANSLATE = booleanPreferencesKey("live_translate_enabled")
     private val KEY_TRANSLATE_SPEAK = stringPreferencesKey("translate_speak_lang")
@@ -292,18 +305,30 @@ object AppSettingsStore {
         }
         scope.launch {
             val prefs = appContext.pipSettingsDataStore.data.first()
+            val alreadyMigratedBg = prefs[KEY_BG_NOTIF_MIGRATED_V2] ?: false
+            val resolvedBgEnabled = if (!alreadyMigratedBg) {
+                // One-time migration: turn off persistent "PipVoice is active" bar notification by default
+                appContext.pipSettingsDataStore.edit { p ->
+                    p[KEY_BG_SERVICE] = false
+                    p[KEY_BG_NOTIF_MIGRATED_V2] = true
+                }
+                false
+            } else {
+                prefs[KEY_BG_SERVICE] ?: false
+            }
             val mapped = PipChatSettings(
                 language = AppLanguage.fromCode(prefs[KEY_LANGUAGE] ?: fastLang.code),
                 fontSize = AppFontSize.fromRaw(prefs[KEY_FONT_SIZE]),
                 notificationsEnabled = prefs[KEY_NOTIFICATIONS] ?: true,
                 callAlertsEnabled = prefs[KEY_CALL_ALERTS] ?: true,
                 vibrationEnabled = prefs[KEY_VIBRATION] ?: true,
-                backgroundServiceEnabled = prefs[KEY_BG_SERVICE] ?: true,
+                backgroundServiceEnabled = resolvedBgEnabled,
                 showOnlineStatus = prefs[KEY_SHOW_ONLINE] ?: true,
                 readReceiptsEnabled = prefs[KEY_READ_RECEIPTS] ?: true,
                 typingIndicatorEnabled = prefs[KEY_TYPING_INDICATOR] ?: true,
                 enterToSend = prefs[KEY_ENTER_TO_SEND] ?: false,
                 autoDownloadMedia = prefs[KEY_AUTO_DOWNLOAD] ?: true,
+                defaultUploadQuality = MediaUploadQuality.fromRaw(prefs[KEY_UPLOAD_QUALITY]),
                 videoResolution = VideoCallResolution.fromRaw(prefs[KEY_VIDEO_RES]),
                 liveTranslateEnabled = prefs[KEY_LIVE_TRANSLATE] ?: false,
                 translateSpeakLang = TranslateLanguage.fromCode(prefs[KEY_TRANSLATE_SPEAK] ?: TranslateLanguage.BN.code),
@@ -336,6 +361,7 @@ object AppSettingsStore {
                 prefs[KEY_TYPING_INDICATOR] = next.typingIndicatorEnabled
                 prefs[KEY_ENTER_TO_SEND] = next.enterToSend
                 prefs[KEY_AUTO_DOWNLOAD] = next.autoDownloadMedia
+                prefs[KEY_UPLOAD_QUALITY] = next.defaultUploadQuality.raw
                 prefs[KEY_VIDEO_RES] = next.videoResolution.raw
                 prefs[KEY_LIVE_TRANSLATE] = next.liveTranslateEnabled
                 prefs[KEY_TRANSLATE_SPEAK] = next.translateSpeakLang.code

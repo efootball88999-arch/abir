@@ -1,8 +1,15 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -60,7 +67,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.settings.ChatCardAlertConfig
+import com.example.settings.ChatCardAnimationStyle
+import kotlin.math.PI
+import kotlin.math.sin
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -74,7 +87,7 @@ import androidx.compose.ui.unit.sp
 val PipBlue = LiquidGlass.Violet
 val PipBlueLight = LiquidGlass.VioletSoft
 val PipRingPurple = LiquidGlass.Aqua
-val PipOnlineDot = Color(0xFF28C76F)
+val PipOnlineDot = Color(0xFF22C55E)
 val PipBadgeRed = Color(0xFFE5484D)
 val PipInk = LiquidGlass.Graphite
 val PipMuted = LiquidGlass.SlateMuted
@@ -461,12 +474,13 @@ fun PipStoryAvatarItem(
             if (isOnline) {
                 Box(
                     modifier = Modifier
-                        .size(16.dp)
+                        .size(18.dp)
                         .align(Alignment.BottomEnd)
-                        .offset(x = (-2).dp, y = (-2).dp)
+                        .offset(x = (-1).dp, y = (-1).dp)
+                        .shadow(3.dp, CircleShape, spotColor = PipOnlineDot.copy(alpha = 0.65f))
                         .clip(CircleShape)
-                        .background(innerGapColor)
-                        .padding(2.dp)
+                        .background(if (isDark) Color(0xFF141826) else Color.White)
+                        .padding(2.5.dp)
                         .clip(CircleShape)
                         .background(PipOnlineDot)
                 )
@@ -499,6 +513,8 @@ fun PipFloatingChatCard(
     isTyping: Boolean,
     isSentByMe: Boolean,
     unreadCount: Int = 0,
+    isAlertAnimating: Boolean = false,
+    alertConfig: ChatCardAlertConfig = ChatCardAlertConfig(),
     isDark: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -513,19 +529,157 @@ fun PipFloatingChatCard(
         else -> PipMuted
     }
 
+    val shouldAnimate = isAlertAnimating && alertConfig.enabled
+    val cycleMs = (1200f * alertConfig.speed.durationFactor).toInt().coerceIn(500, 2400)
+    val phase = if (shouldAnimate) {
+        val transition = rememberInfiniteTransition(label = "chat_card_alert")
+        val p by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = cycleMs, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "chat_card_phase"
+        )
+        p
+    } else {
+        0f
+    }
+
+    val onlinePulse = if (isOnline && chatKind != com.example.model.ChatKind.SELF && chatKind != com.example.model.ChatKind.GROUP) {
+        val transition = rememberInfiniteTransition(label = "online_dot_pulse")
+        val p by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "online_pulse_val"
+        )
+        p
+    } else {
+        0f
+    }
+
+    val wave = ((sin(phase * 2.0 * PI) + 1.0) * 0.5).toFloat()
+    val animScale = if (shouldAnimate && alertConfig.style == ChatCardAnimationStyle.SOFT_BOUNCE) {
+        1f + 0.026f * wave
+    } else {
+        1f
+    }
+    val animTranslateX = if (shouldAnimate && alertConfig.style == ChatCardAnimationStyle.SHAKE_NUDGE) {
+        val shake = sin(phase * 6.0 * PI).toFloat() * (1f - phase * 0.35f)
+        shake * 6f
+    } else {
+        0f
+    }
+    val animTranslateY = if (shouldAnimate && alertConfig.style == ChatCardAnimationStyle.FLOAT_LIFT) {
+        -4.5f * wave
+    } else {
+        0f
+    }
+    val elevatedHighlight = isHighlighted || shouldAnimate
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp)
+            .graphicsLayer {
+                scaleX = animScale
+                scaleY = animScale
+                translationX = animTranslateX * density
+                translationY = animTranslateY * density
+            }
+            .then(
+                if (shouldAnimate && alertConfig.style == ChatCardAnimationStyle.GLOW_PULSE) {
+                    Modifier.shadow(
+                        elevation = (10f + 12f * wave).dp,
+                        shape = LiquidGlass.CardShape,
+                        ambientColor = LiquidGlass.Violet.copy(alpha = 0.25f + 0.35f * wave),
+                        spotColor = LiquidGlass.Aqua.copy(alpha = 0.30f + 0.40f * wave)
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .liquidGlassSurface(
                 shape = LiquidGlass.CardShape,
                 isDark = isDark,
-                tintBrush = if (isHighlighted) iridescentGlassBrush(isDark) else null,
-                borderWidth = if (isHighlighted) 1.4.dp else 1.2.dp,
-                shadowElevation = if (isHighlighted) 11.dp else 6.dp,
-                causticColor = if (isHighlighted) LiquidGlass.Violet else Color(0xFF758099),
-                iridescentBorder = isHighlighted
+                tintBrush = if (elevatedHighlight) iridescentGlassBrush(isDark) else null,
+                borderWidth = if (shouldAnimate) (1.6f + 1.1f * wave).dp else if (isHighlighted) 1.4.dp else 1.2.dp,
+                shadowElevation = if (shouldAnimate && alertConfig.style == ChatCardAnimationStyle.FLOAT_LIFT) {
+                    (10f + 8f * wave).dp
+                } else if (elevatedHighlight) {
+                    11.dp
+                } else {
+                    6.dp
+                },
+                causticColor = if (elevatedHighlight) LiquidGlass.Violet else Color(0xFF758099),
+                iridescentBorder = elevatedHighlight
             )
+            .drawWithContent {
+                drawContent()
+                if (shouldAnimate) {
+                    val corner = CornerRadius(24.dp.toPx(), 24.dp.toPx())
+                    when (alertConfig.style) {
+                        ChatCardAnimationStyle.LIQUID_SHIMMER -> {
+                            val bandW = size.width * 0.42f
+                            val startX = -bandW + (size.width + bandW * 2f) * phase
+                            drawRoundRect(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color.White.copy(alpha = if (isDark) 0.22f else 0.50f),
+                                        LiquidGlass.Aqua.copy(alpha = if (isDark) 0.20f else 0.24f),
+                                        Color.Transparent
+                                    ),
+                                    start = Offset(startX, 0f),
+                                    end = Offset(startX + bandW, size.height)
+                                ),
+                                cornerRadius = corner
+                            )
+                        }
+                        ChatCardAnimationStyle.COLOR_BREATHE -> {
+                            drawRoundRect(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        LiquidGlass.Violet.copy(alpha = 0.08f + 0.16f * wave),
+                                        LiquidGlass.Aqua.copy(alpha = 0.06f + 0.18f * (1f - wave))
+                                    )
+                                ),
+                                cornerRadius = corner
+                            )
+                        }
+                        ChatCardAnimationStyle.BORDER_WAVE -> {
+                            val sweepX = size.width * phase
+                            drawRoundRect(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        LiquidGlass.Violet,
+                                        LiquidGlass.Aqua,
+                                        Color(0xFF22C55E),
+                                        LiquidGlass.VioletSoft
+                                    ),
+                                    start = Offset(sweepX - size.width * 0.5f, 0f),
+                                    end = Offset(sweepX + size.width * 0.5f, size.height)
+                                ),
+                                cornerRadius = corner,
+                                style = Stroke(width = 3.dp.toPx())
+                            )
+                        }
+                        ChatCardAnimationStyle.GLOW_PULSE -> {
+                            drawRoundRect(
+                                color = LiquidGlass.Aqua.copy(alpha = 0.35f + 0.45f * wave),
+                                cornerRadius = corner,
+                                style = Stroke(width = (1.5f + 1.8f * wave).dp.toPx())
+                            )
+                        }
+                        else -> Unit
+                    }
+                }
+            }
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
@@ -537,23 +691,60 @@ fun PipFloatingChatCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // Outer wrapper intentionally NOT clipped so the online green dot is always crisp and fully visible
             Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = if (isDark) 0.14f else 0.72f))
-                    .border(1.dp, Color.White.copy(alpha = if (isDark) 0.25f else 0.85f), CircleShape)
-                    .padding(2.dp),
+                modifier = Modifier.size(58.dp),
                 contentAlignment = Alignment.Center
             ) {
-                BartaAvatar(
-                    name = title,
-                    colorHex = avatarColorHex,
-                    size = 52.dp,
-                    chatKind = chatKind,
-                    photoBase64 = avatarPhotoBase64,
-                    isOnline = isOnline
-                )
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = if (isDark) 0.14f else 0.72f))
+                        .border(1.2.dp, Color.White.copy(alpha = if (isDark) 0.28f else 0.90f), CircleShape)
+                        .padding(2.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    BartaAvatar(
+                        name = title,
+                        colorHex = avatarColorHex,
+                        size = 52.dp,
+                        chatKind = chatKind,
+                        photoBase64 = avatarPhotoBase64,
+                        isOnline = false
+                    )
+                }
+                if (isOnline && chatKind != com.example.model.ChatKind.SELF && chatKind != com.example.model.ChatKind.GROUP) {
+                    // Subtle live pulsing emerald aura ring
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .align(Alignment.BottomEnd)
+                            .offset(x = 1.dp, y = 1.dp)
+                            .graphicsLayer {
+                                val s = 1f + onlinePulse * 0.75f
+                                scaleX = s
+                                scaleY = s
+                                alpha = (1f - onlinePulse) * 0.55f
+                            }
+                            .clip(CircleShape)
+                            .background(PipOnlineDot)
+                    )
+                    // Crisp high-contrast green active indicator with solid halo ring
+                    Box(
+                        modifier = Modifier
+                            .size(17.dp)
+                            .align(Alignment.BottomEnd)
+                            .offset(x = 0.5.dp, y = 0.5.dp)
+                            .shadow(4.dp, CircleShape, spotColor = PipOnlineDot.copy(alpha = 0.8f))
+                            .clip(CircleShape)
+                            .background(if (isDark) Color(0xFF141826) else Color.White)
+                            .padding(2.5.dp)
+                            .clip(CircleShape)
+                            .background(PipOnlineDot)
+                            .testTag("${testTag}_online_dot")
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.width(12.dp))

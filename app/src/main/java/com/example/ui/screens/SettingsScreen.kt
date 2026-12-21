@@ -26,27 +26,42 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.DataUsage
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.ManageAccounts
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Policy
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.filled.Visibility
@@ -91,20 +106,23 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.auth.signOutUser
+import com.example.data.BartaAccountRepository
 import com.example.model.UiState
 import com.example.notifications.PipChatMonitorService
 import com.example.notifications.PipNotificationHelper
 import com.example.settings.AppFontSize
 import com.example.settings.AppLanguage
 import com.example.settings.AppSettingsStore
+import com.example.settings.ChatAlertAnimationStore
 import com.example.settings.ChatCustomizationStore
 import com.example.settings.ChatTranslateLanguage
+import com.example.settings.PrivacySecurityStore
+import com.example.settings.ReactionSettingsStore
 import com.example.settings.TranslateLanguage
 import com.example.settings.VideoCallResolution
 import com.example.ui.components.BartaAvatar
-import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.SystemUpdate
 import com.example.BuildConfig
+import com.google.firebase.firestore.FirebaseFirestore
 import androidx.compose.ui.graphics.RectangleShape
 import com.example.ui.components.LiquidGlass
 import com.example.ui.components.LiquidGlassBackdrop
@@ -125,13 +143,21 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(
     viewModel: MainViewModel,
+    currentUserId: String = "",
+    firestore: FirebaseFirestore? = null,
+    accountRepository: BartaAccountRepository? = null,
     latestRelease: AppRelease? = null,
     isAppOwner: Boolean = false,
     appUpdateRepository: AppUpdateRepository? = null,
     onShowUpdateDialog: () -> Unit = {},
     onBack: () -> Unit,
     onOpenProfile: () -> Unit,
-    onOpenChatAppearance: () -> Unit = {}
+    onOpenChatAppearance: () -> Unit = {},
+    onOpenReactionSettings: () -> Unit = {},
+    onOpenChatAlertAnimation: () -> Unit = {},
+    onOpenPrivacySecurity: () -> Unit = {},
+    onOpenBlockedUsers: () -> Unit = {},
+    onOpenDevices: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -142,6 +168,9 @@ fun SettingsScreen(
     val settings by AppSettingsStore.settings.collectAsStateWithLifecycle()
     val appearance by AppAppearanceStore.settings.collectAsStateWithLifecycle()
     val chatCustom by ChatCustomizationStore.globalConfig.collectAsStateWithLifecycle()
+    val reactionSettings by ReactionSettingsStore.settings.collectAsStateWithLifecycle()
+    val chatAlertConfig by ChatAlertAnimationStore.config.collectAsStateWithLifecycle()
+    val privacyConfig by PrivacySecurityStore.config.collectAsStateWithLifecycle()
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
     val profile = (profileState as? UiState.Success)?.data
 
@@ -156,7 +185,16 @@ fun SettingsScreen(
     var showSpeakLangDialog by remember { mutableStateOf(false) }
     var showHearLangDialog by remember { mutableStateOf(false) }
     var showChatTargetLangDialog by remember { mutableStateOf(false) }
+    var showNotifSoundDialog by remember { mutableStateOf(false) }
+    var showDisappearingDialog by remember { mutableStateOf(false) }
     var showSecretGuideDialog by remember { mutableStateOf(false) }
+    var showHelpDialog by remember { mutableStateOf(false) }
+    var showPrivacyPolicyDialog by remember { mutableStateOf(false) }
+    var showTermsDialog by remember { mutableStateOf(false) }
+    var showAboutDialog by remember { mutableStateOf(false) }
+    var showBackupDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var isDeletingAccount by remember { mutableStateOf(false) }
     var showPublishUpdateDialog by remember { mutableStateOf(false) }
     var isCheckingUpdates by remember { mutableStateOf(false) }
     var isPublishingUpdate by remember { mutableStateOf(false) }
@@ -203,16 +241,22 @@ fun SettingsScreen(
             )
         }
     ) { innerPadding ->
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
+        ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 680.dp),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. Account & Profile
+            // 1. Account & 2. Profile Settings
             item {
-                SettingsSectionHeader(stringResource(R.string.settings_section_account))
+                SettingsSectionHeader("1. Account & 2. Profile Settings")
                 SettingsGroupCard {
                     Row(
                         modifier = Modifier
@@ -237,7 +281,7 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = stringResource(R.string.settings_profile_subtitle),
+                                text = "@${profile?.handle.orEmpty()} • ${profile?.email.orEmpty().ifBlank { stringResource(R.string.settings_profile_subtitle) }}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -248,12 +292,94 @@ fun SettingsScreen(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.Filled.ManageAccounts,
+                        title = "Account Settings",
+                        subtitle = profile?.email?.ifBlank { "Manage Google account & profile identity" }
+                            ?: "Manage Google account & profile identity",
+                        onClick = onOpenProfile,
+                        testTag = "settings_account_row"
+                    )
                 }
             }
 
-            // 2. Language & Appearance
+            // 3. Privacy & Security, 11. Blocked Contacts, 12. Devices & Active Sessions
             item {
-                SettingsSectionHeader(stringResource(R.string.settings_section_appearance))
+                SettingsSectionHeader("3. Privacy, Security & Access")
+                SettingsGroupCard {
+                    SettingsActionRow(
+                        icon = Icons.Filled.Security,
+                        title = "Privacy & Security",
+                        subtitle = "Last seen, photo, bio, 2-step verification & screenshot guard",
+                        onClick = onOpenPrivacySecurity,
+                        testTag = "settings_privacy_security_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.Filled.Block,
+                        title = "Blocked Contacts",
+                        subtitle = "Manage restricted and blocked users",
+                        onClick = onOpenBlockedUsers,
+                        testTag = "settings_blocked_users_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.Filled.Devices,
+                        title = "Devices & Active Sessions",
+                        subtitle = "View active logins & sign out remote sessions",
+                        onClick = onOpenDevices,
+                        testTag = "settings_devices_row"
+                    )
+                }
+            }
+
+            // 6. Reaction & Animation Settings
+            item {
+                SettingsSectionHeader("6. Reaction & Animation Settings")
+                SettingsGroupCard {
+                    val animSummary = buildString {
+                        append(if (reactionSettings.animationsEnabled) "Animations ON" else "Animations OFF")
+                        append(" • ")
+                        append(if (reactionSettings.soundEnabled) "Sound ON" else "Sound OFF")
+                        append(" • ${reactionSettings.durationSeconds}s • ${reactionSettings.size.label}")
+                    }
+                    SettingsActionRow(
+                        icon = Icons.Filled.EmojiEmotions,
+                        title = "Reaction & Animation Settings",
+                        subtitle = animSummary,
+                        onClick = onOpenReactionSettings,
+                        testTag = "settings_reaction_animation_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    val chatAnimSummary = buildString {
+                        if (!chatAlertConfig.enabled) {
+                            append("Off")
+                        } else {
+                            append(chatAlertConfig.style.title)
+                            append(" • ")
+                            append(
+                                if (chatAlertConfig.mode == com.example.settings.ChatCardAnimationMode.UNTIL_SEEN) {
+                                    "Until seen"
+                                } else {
+                                    "${chatAlertConfig.durationSeconds}s"
+                                }
+                            )
+                        }
+                    }
+                    SettingsActionRow(
+                        icon = Icons.Filled.AutoAwesome,
+                        title = "Chat Card Message Animation",
+                        subtitle = chatAnimSummary,
+                        onClick = onOpenChatAlertAnimation,
+                        testTag = "settings_chat_alert_animation_row"
+                    )
+                }
+            }
+
+            // 9. Appearance & Themes + 10. Language Settings
+            item {
+                SettingsSectionHeader("9. Appearance & 10. Language")
                 SettingsGroupCard {
                     SettingsActionRow(
                         icon = Icons.Filled.Palette,
@@ -427,7 +553,7 @@ fun SettingsScreen(
                     SettingsSwitchRow(
                         icon = Icons.Filled.Sync,
                         title = stringResource(R.string.settings_bg_service),
-                        subtitle = stringResource(R.string.settings_bg_service_desc),
+                        subtitle = "Off by default so 'PipVoice is active' does not stay in your notification bar",
                         checked = settings.backgroundServiceEnabled,
                         onCheckedChange = { checked ->
                             AppSettingsStore.update(context) { it.copy(backgroundServiceEnabled = checked) }
@@ -439,6 +565,7 @@ fun SettingsScreen(
                                 }
                             } else {
                                 PipChatMonitorService.stop(context)
+                                PipNotificationHelper.cancelBackgroundNotification(context)
                             }
                         },
                         testTag = "settings_bg_service_switch"
@@ -479,6 +606,14 @@ fun SettingsScreen(
                             )
                         },
                         testTag = "settings_preview_liquid_notif_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.Filled.MusicNote,
+                        title = "Notification Sound",
+                        subtitle = privacyConfig.customNotificationSound,
+                        onClick = { showNotifSoundDialog = true },
+                        testTag = "settings_notif_sound_row"
                     )
                 }
             }
@@ -588,9 +723,9 @@ fun SettingsScreen(
                 }
             }
 
-            // 7. Chats
+            // 5. Chat Settings
             item {
-                SettingsSectionHeader(stringResource(R.string.settings_section_chats))
+                SettingsSectionHeader("5. Chat Settings")
                 SettingsGroupCard {
                     SettingsSwitchRow(
                         icon = Icons.Filled.KeyboardReturn,
@@ -601,6 +736,20 @@ fun SettingsScreen(
                             AppSettingsStore.update(context) { it.copy(enterToSend = checked) }
                         },
                         testTag = "settings_enter_to_send_switch"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    val dispLabel = when (privacyConfig.defaultDisappearingHours) {
+                        24 -> "24 hours"
+                        168 -> "7 days"
+                        720 -> "30 days"
+                        else -> "Off"
+                    }
+                    SettingsActionRow(
+                        icon = Icons.Filled.Timer,
+                        title = "Default Disappearing Messages",
+                        subtitle = dispLabel,
+                        onClick = { showDisappearingDialog = true },
+                        testTag = "settings_default_disappearing_row"
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingsSwitchRow(
@@ -616,9 +765,9 @@ fun SettingsScreen(
                 }
             }
 
-            // 8. Storage & Data
+            // 7. Media & Storage + 8. Data Usage
             item {
-                SettingsSectionHeader(stringResource(R.string.settings_section_storage))
+                SettingsSectionHeader("7. Media & Storage • 8. Data Usage")
                 SettingsGroupCard {
                     val formattedSize = remember(cacheBytes) {
                         Formatter.formatShortFileSize(context, cacheBytes)
@@ -632,6 +781,23 @@ fun SettingsScreen(
                             scope.launch { snackbarHostState.showSnackbar(cacheClearedMsg) }
                         },
                         testTag = "settings_clear_cache_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    val sentFmt = remember(privacyConfig.dataSentBytes) {
+                        Formatter.formatShortFileSize(context, privacyConfig.dataSentBytes)
+                    }
+                    val recvFmt = remember(privacyConfig.dataReceivedBytes) {
+                        Formatter.formatShortFileSize(context, privacyConfig.dataReceivedBytes)
+                    }
+                    SettingsActionRow(
+                        icon = Icons.Filled.DataUsage,
+                        title = "Data Usage (Tap to Reset)",
+                        subtitle = "Sent: $sentFmt • Received: $recvFmt",
+                        onClick = {
+                            PrivacySecurityStore.resetDataCounters(context)
+                            scope.launch { snackbarHostState.showSnackbar("Data usage counters reset") }
+                        },
+                        testTag = "settings_data_usage_row"
                     )
                 }
             }
@@ -693,10 +859,18 @@ fun SettingsScreen(
                 }
             }
 
-            // 9. About & Sign Out
+            // 13–18. Support, Legal, About, Backup & Account Deletion
             item {
-                SettingsSectionHeader(stringResource(R.string.settings_section_about))
+                SettingsSectionHeader("13–18. Support, Legal & Backup")
                 SettingsGroupCard {
+                    SettingsActionRow(
+                        icon = Icons.Filled.SupportAgent,
+                        title = "Help & Support",
+                        subtitle = "FAQs, troubleshooting & copy device diagnostics",
+                        onClick = { showHelpDialog = true },
+                        testTag = "settings_help_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingsActionRow(
                         icon = Icons.Filled.Lock,
                         title = stringResource(R.string.about_secret_guide_title),
@@ -706,11 +880,35 @@ fun SettingsScreen(
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingsActionRow(
+                        icon = Icons.Filled.Policy,
+                        title = "Privacy Policy",
+                        subtitle = "How PipVoice protects your data and messages",
+                        onClick = { showPrivacyPolicyDialog = true },
+                        testTag = "settings_privacy_policy_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.Filled.Description,
+                        title = "Terms & Conditions",
+                        subtitle = "Usage guidelines and service terms",
+                        onClick = { showTermsDialog = true },
+                        testTag = "settings_terms_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
                         icon = Icons.Filled.Info,
-                        title = stringResource(R.string.settings_app_version),
-                        subtitle = stringResource(R.string.settings_fcm_note),
-                        onClick = { showSecretGuideDialog = true },
+                        title = "About PipVoice",
+                        subtitle = "Version ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                        onClick = { showAboutDialog = true },
                         testTag = "settings_about_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.Filled.CloudUpload,
+                        title = "Account Backup & Restore",
+                        subtitle = "Export or restore settings, privacy & reaction rules",
+                        onClick = { showBackupDialog = true },
+                        testTag = "settings_backup_restore_row"
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingsActionRow(
@@ -724,9 +922,19 @@ fun SettingsScreen(
                         tint = MaterialTheme.colorScheme.error,
                         testTag = "settings_sign_out_row"
                     )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.Filled.DeleteForever,
+                        title = "Delete Account",
+                        subtitle = "Permanently remove your profile, handle & synced settings",
+                        onClick = { showDeleteAccountDialog = true },
+                        tint = MaterialTheme.colorScheme.error,
+                        testTag = "settings_delete_account_row"
+                    )
                 }
                 Spacer(modifier = Modifier.height(16.dp))
             }
+        }
         }
     }
     }
@@ -833,6 +1041,129 @@ fun SettingsScreen(
 
     if (showSecretGuideDialog) {
         SecretChatGuideDialog(onDismiss = { showSecretGuideDialog = false })
+    }
+
+    if (showNotifSoundDialog) {
+        OptionSelectionDialog(
+            title = "Notification Sound",
+            options = PrivacySecurityStore.NOTIFICATION_SOUNDS.map { it to it },
+            selected = privacyConfig.customNotificationSound,
+            onSelect = { sound ->
+                showNotifSoundDialog = false
+                PrivacySecurityStore.update(context) { it.copy(customNotificationSound = sound) }
+                scope.launch { snackbarHostState.showSnackbar("Notification sound set to $sound") }
+            },
+            onDismiss = { showNotifSoundDialog = false }
+        )
+    }
+
+    if (showDisappearingDialog) {
+        OptionSelectionDialog(
+            title = "Default Disappearing Messages",
+            options = listOf(0 to "Off", 24 to "24 hours", 168 to "7 days", 720 to "30 days"),
+            selected = privacyConfig.defaultDisappearingHours,
+            onSelect = { hours ->
+                showDisappearingDialog = false
+                PrivacySecurityStore.update(context) { it.copy(defaultDisappearingHours = hours) }
+            },
+            onDismiss = { showDisappearingDialog = false }
+        )
+    }
+
+    if (showHelpDialog) {
+        HelpSupportDialog(
+            onCopied = { scope.launch { snackbarHostState.showSnackbar("Diagnostics copied") } },
+            onDismiss = { showHelpDialog = false }
+        )
+    }
+
+    if (showPrivacyPolicyDialog) {
+        LegalInfoDialog(
+            title = "Privacy Policy",
+            bodyParagraphs = listOf(
+                "PipVoice uses Google Sign-In and Firebase Firestore security rules so only authorized participants can read or send messages inside a chat.",
+                "Your privacy preferences (Last Seen, Online Status, Profile Photo, Bio visibility, and Message Permissions) are stored under your account and enforced across chats.",
+                "Secret Chats use PIN-protected encryption. Reaction animation settings, volume, and backup exports remain under your direct control.",
+                "We do not request broad external storage permissions; photo selection uses the Android Photo Picker and backups use the system Share Sheet and Document Picker."
+            ),
+            onDismiss = { showPrivacyPolicyDialog = false }
+        )
+    }
+
+    if (showTermsDialog) {
+        LegalInfoDialog(
+            title = "Terms & Conditions",
+            bodyParagraphs = listOf(
+                "By using PipVoice, you agree to communicate respectfully and avoid sending spam, abuse, harassment, or unlawful content.",
+                "Users can block, restrict, or report accounts at any time from Profile & Chat Information or Settings.",
+                "Deleting your account permanently removes your profile, handle, contacts, sessions, blocked list, and synced settings from Firebase."
+            ),
+            onDismiss = { showTermsDialog = false }
+        )
+    }
+
+    if (showAboutDialog) {
+        AboutPipVoiceDialog(
+            onCheckUpdates = {
+                if (isUpdateAvailable(latestRelease, BuildConfig.VERSION_CODE)) {
+                    onShowUpdateDialog()
+                } else if (appUpdateRepository != null && !isCheckingUpdates) {
+                    isCheckingUpdates = true
+                    scope.launch {
+                        val result = appUpdateRepository.fetchLatestRelease()
+                        isCheckingUpdates = false
+                        result.onSuccess { fetched ->
+                            if (isUpdateAvailable(fetched, BuildConfig.VERSION_CODE)) {
+                                onShowUpdateDialog()
+                            } else {
+                                snackbarHostState.showSnackbar(upToDateMsg)
+                            }
+                        }.onFailure {
+                            snackbarHostState.showSnackbar(updateCheckFailedMsg)
+                        }
+                    }
+                }
+            },
+            onDismiss = { showAboutDialog = false }
+        )
+    }
+
+    if (showBackupDialog && firestore != null) {
+        BackupRestoreDialog(
+            firestore = firestore,
+            currentUserId = currentUserId,
+            userEmail = profile?.email.orEmpty(),
+            onResultMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+            onDismiss = { showBackupDialog = false }
+        )
+    }
+
+    if (showDeleteAccountDialog) {
+        DeleteAccountConfirmDialog(
+            isDeleting = isDeletingAccount,
+            onConfirmDelete = {
+                if (accountRepository == null) {
+                    showDeleteAccountDialog = false
+                    return@DeleteAccountConfirmDialog
+                }
+                isDeletingAccount = true
+                scope.launch {
+                    val result = accountRepository.deleteMyAccount(profile?.handle.orEmpty())
+                    isDeletingAccount = false
+                    result.onSuccess {
+                        showDeleteAccountDialog = false
+                        PipChatMonitorService.stop(context)
+                        signOutUser(credentialManager, scope)
+                    }.onFailure { err ->
+                        showDeleteAccountDialog = false
+                        snackbarHostState.showSnackbar(
+                            err.localizedMessage ?: "Please sign in again before deleting your account."
+                        )
+                    }
+                }
+            },
+            onDismiss = { showDeleteAccountDialog = false }
+        )
     }
 }
 
@@ -961,7 +1292,7 @@ private fun SecretCommandGuideCard(
 }
 
 @Composable
-private fun SettingsSectionHeader(title: String) {
+internal fun SettingsSectionHeader(title: String) {
     Text(
         text = title,
         style = MaterialTheme.typography.labelLarge,
@@ -972,7 +1303,7 @@ private fun SettingsSectionHeader(title: String) {
 }
 
 @Composable
-private fun SettingsGroupCard(content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsGroupCard(content: @Composable ColumnScope.() -> Unit) {
     val isDark = LocalBartaColors.current.isDark
     Box(
         modifier = Modifier
@@ -988,7 +1319,7 @@ private fun SettingsGroupCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun SettingsActionRow(
+internal fun SettingsActionRow(
     icon: ImageVector,
     title: String,
     subtitle: String?,
@@ -1030,7 +1361,7 @@ private fun SettingsActionRow(
 }
 
 @Composable
-private fun SettingsSwitchRow(
+internal fun SettingsSwitchRow(
     icon: ImageVector,
     title: String,
     subtitle: String?,
@@ -1072,7 +1403,7 @@ private fun SettingsSwitchRow(
 }
 
 @Composable
-private fun <T> OptionSelectionDialog(
+internal fun <T> OptionSelectionDialog(
     title: String,
     options: List<Pair<T, String>>,
     selected: T,

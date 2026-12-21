@@ -843,3 +843,291 @@ test("App releases (OTA): owner-only HTTPS publish, signed-in read only", async 
     updatedAt: now,
   }));
 });
+
+test("Reactions, Privacy, Settings, Sessions, Blocked, Reports, and Chat Customization", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Alice profile with cover photo & privacy settings
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      handle: "alice_rx",
+      about: "Hello",
+      coverPhotoBase64: "dGVzdA==",
+      lastSeenPrivacy: "contacts",
+      onlinePrivacy: "everyone",
+      photoPrivacy: "everyone",
+      bioPrivacy: "everyone",
+      messagePermission: "everyone",
+      twoStepEnabled: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Invalid privacy enum denied
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      lastSeenPrivacy: "invalid_scope",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Owner-only settings, sessions, blocked
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("reactions").set({
+      ownerId: ALICE_UID,
+      animationsEnabled: true,
+      soundEnabled: true,
+      durationSeconds: 2.0,
+      size: "medium",
+      soundVolume: 0.8,
+      updatedAt: now,
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("settings").doc("reactions").get());
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("sessions").doc("dev_123").set({
+      ownerId: ALICE_UID,
+      deviceId: "dev_123",
+      deviceName: "Pixel 9",
+      osVersion: "Android 15",
+      appVersion: "2.2 (12)",
+      revoked: false,
+      lastActiveAt: now,
+      createdAt: now,
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("sessions").get());
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("blocked").doc(BOB_UID).set({
+      ownerId: ALICE_UID,
+      blockedUid: BOB_UID,
+      displayName: "Bob",
+      handle: "bob_456",
+      avatarColorHex: "#128C7E",
+      restricted: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("blocked").get());
+
+  // Reports: reporter can create & read own, cannot read other user's reports or delete
+  await assertSucceeds(
+    aliceDb.collection("reports").doc("rep_1").set({
+      reporterId: ALICE_UID,
+      targetUid: BOB_UID,
+      chatId: "chat_ab",
+      reason: "Spam",
+      details: "Test report",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("reports").doc("rep_1").get());
+  await assertFails(bobDb.collection("reports").doc("rep_1").get());
+  await assertFails(aliceDb.collection("reports").doc("rep_1").delete());
+
+  // Chat archive, mute, clear, style + multi-user message reactions map
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_rx").set({
+      chatType: "direct",
+      title: "Bob",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      lastMessageText: "",
+      lastMessageSenderId: "",
+      lastMessageSenderName: "",
+      lastMessageType: "text",
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_rx").update({
+      archivedByUids: [BOB_UID],
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_rx").update({
+      mutedByUids: [BOB_UID],
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_rx").update({
+      clearedAtByUid: { [BOB_UID]: Date.now() },
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_rx").collection("messages").doc("m_rx").set({
+      chatId: "chat_rx",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Hi!",
+      messageType: "text",
+      starredByUids: [],
+      readByUids: [ALICE_UID],
+      edited: false,
+      deleted: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_rx").collection("messages").doc("m_rx").update({
+      reaction: "😂",
+      reactions: { [BOB_UID]: "😂" },
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_rx").collection("messages").doc("m_rx").update({
+      reaction: "❤️",
+      reactions: { [BOB_UID]: "😂", [ALICE_UID]: "❤️" },
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});
+
+test("Original quality files, 60-chunk transfer resume metadata, and video call screenshot protection", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = new Date(Date.now() - 3000);
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_media").set({
+      chatType: "direct",
+      title: "Bob",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      lastMessageText: "",
+      lastMessageSenderId: "",
+      lastMessageSenderName: "",
+      lastMessageType: "file",
+      pinnedByUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Create file/document message with original metadata & uploadComplete = false
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_media").collection("messages").doc("doc_1").set({
+      chatId: "chat_media",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "📎 contract.pdf",
+      messageType: "file",
+      mediaMimeType: "application/pdf",
+      fileName: "contract.pdf",
+      fileSizeBytes: 8400000,
+      mediaWidth: 0,
+      mediaHeight: 0,
+      mediaBitrate: 0,
+      mediaFps: 0,
+      mediaChecksumSha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      isOriginalQuality: true,
+      videoChunkCount: 20,
+      uploadComplete: false,
+      starredByUids: [],
+      readByUids: [ALICE_UID],
+      edited: false,
+      deleted: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Valid chunk index up to 59 allowed; index 60 denied
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_media").collection("messages").doc("doc_1")
+      .collection("mediaChunks").doc("59").set({
+        senderId: ALICE_UID,
+        memberUids: [ALICE_UID, BOB_UID],
+        chunkIndex: 59,
+        dataBase64: "Y2h1bms=",
+        createdAt: now,
+      })
+  );
+  await assertFails(
+    aliceDb.collection("chats").doc("chat_media").collection("messages").doc("doc_1")
+      .collection("mediaChunks").doc("60").set({
+        senderId: ALICE_UID,
+        memberUids: [ALICE_UID, BOB_UID],
+        chunkIndex: 60,
+        dataBase64: "Y2h1bms=",
+        createdAt: now,
+      })
+  );
+
+  // Sender can finalize uploadComplete; Bob and Charlie cannot
+  await assertFails(
+    bobDb.collection("chats").doc("chat_media").collection("messages").doc("doc_1").update({
+      uploadComplete: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_media").collection("messages").doc("doc_1").update({
+      uploadComplete: true,
+      videoChunkCount: 20,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Video call privacy protection & screenshot attempt alerts
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_priv").set({
+      chatId: "chat_media",
+      callerId: ALICE_UID,
+      callerName: "Alice",
+      callerColorHex: "#00A884",
+      calleeId: BOB_UID,
+      calleeName: "Bob",
+      calleeColorHex: "#128C7E",
+      memberUids: [ALICE_UID, BOB_UID],
+      callType: "video",
+      status: "ringing",
+      callerMuted: false,
+      calleeMuted: false,
+      callerVideoOn: true,
+      calleeVideoOn: true,
+      durationSeconds: 0,
+      privacyProtectionByUid: { [ALICE_UID]: true },
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_priv").update({
+      status: "connected",
+      privacyProtectionByUid: { [ALICE_UID]: true, [BOB_UID]: false },
+      lastScreenshotAlertByUid: BOB_UID,
+      lastScreenshotAlertByName: "Bob",
+      lastScreenshotAlertAtMs: Date.now(),
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    charlieDb.collection("calls").doc("call_priv").update({
+      privacyProtectionByUid: { [CHARLIE_UID]: false },
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});
+
+

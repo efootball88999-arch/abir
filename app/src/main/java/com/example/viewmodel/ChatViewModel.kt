@@ -508,10 +508,15 @@ class ChatViewModel(
         }
     }
 
-    fun prepareMediaUri(context: Context, uri: Uri, hint: MediaHint = MediaHint.AUTO) {
+    fun prepareMediaUri(
+        context: Context,
+        uri: Uri,
+        hint: MediaHint = MediaHint.AUTO,
+        quality: com.example.settings.MediaUploadQuality = com.example.settings.AppSettingsStore.settings.value.defaultUploadQuality
+    ) {
         viewModelScope.launch {
             _isPreparingMedia.value = true
-            MediaAttachmentHelper.prepareFromUri(context.applicationContext, uri, hint)
+            MediaAttachmentHelper.prepareFromUri(context.applicationContext, uri, hint, quality)
                 .onSuccess { prepared ->
                     _pendingMedia.value = prepared
                 }
@@ -520,6 +525,16 @@ class ChatViewModel(
                 }
             _isPreparingMedia.value = false
         }
+    }
+
+    fun switchPendingMediaQuality(
+        context: Context,
+        quality: com.example.settings.MediaUploadQuality
+    ) {
+        val current = _pendingMedia.value ?: return
+        if (current.messageType != "image" || current.sourceUri.isBlank()) return
+        val uri = runCatching { Uri.parse(current.sourceUri) }.getOrNull() ?: return
+        prepareMediaUri(context, uri, MediaHint.PHOTO, quality)
     }
 
     fun clearPendingMedia() {
@@ -531,12 +546,15 @@ class ChatViewModel(
     fun sendPendingMedia(
         caption: String,
         autoTranslate: Boolean = false,
-        targetLang: ChatTranslateLanguage = ChatTranslateLanguage.EN
+        targetLang: ChatTranslateLanguage = ChatTranslateLanguage.EN,
+        context: Context? = null
     ) {
         val media = _pendingMedia.value ?: return
         if (_isSending.value) return
         if (media.isVideoTooLarge) {
-            viewModelScope.launch { _errors.emit("Video is too large (max 4.5 MB)") }
+            viewModelScope.launch {
+                _errors.emit("File exceeds the 25 MB cloud transfer limit")
+            }
             return
         }
         val chat = (chatState.value as? UiState.Success)?.data
@@ -567,6 +585,7 @@ class ChatViewModel(
                     media = media,
                     rawCaption = finalCaption,
                     replyTo = reply,
+                    context = context?.applicationContext,
                     onProgress = { pct -> _uploadProgressPercent.value = pct }
                 )
             } else {
@@ -578,8 +597,11 @@ class ChatViewModel(
                     _replyingTo.value = null
                 }
                 .onFailure { error ->
-                    _pendingMedia.value = null
-                    _errors.emit(error.localizedMessage ?: "Failed to send media")
+                    // Keep pending media on chunked failure so user can tap Send to resume/retry!
+                    if (!media.requiresChunkUpload) {
+                        _pendingMedia.value = null
+                    }
+                    _errors.emit(error.localizedMessage ?: "Failed to send media. Tap Send to retry.")
                 }
             _uploadProgressPercent.value = 0
             _isTranslating.value = false
@@ -615,11 +637,15 @@ class ChatViewModel(
             chunkCount = message.videoChunkCount,
             onProgress = onProgress
         ).getOrElse { return null }
-        return MediaAttachmentHelper.reassembleChunksToVideoFile(
+        val file = MediaAttachmentHelper.reassembleChunksToFile(
             context = context.applicationContext,
             messageId = message.id,
-            orderedBase64Chunks = fetched
+            orderedBase64Chunks = fetched,
+            fileName = message.fileName,
+            mimeType = message.mediaMimeType,
+            expectedSha256 = message.mediaChecksumSha256
         )
+        return file?.let { Uri.fromFile(it) }
     }
 
     fun sendPoll(question: String, options: List<String>) {
@@ -660,6 +686,15 @@ class ChatViewModel(
             repository.updateDisappearingHours(chatId, hours)
                 .onFailure { error ->
                     _errors.emit(error.localizedMessage ?: "Failed to update settings")
+                }
+        }
+    }
+
+    fun togglePinChat(chat: Chat) {
+        viewModelScope.launch {
+            repository.togglePinChat(chat)
+                .onFailure { error ->
+                    _errors.emit(error.localizedMessage ?: "Failed to update pin")
                 }
         }
     }

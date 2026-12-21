@@ -9,4 +9,10 @@
     <cache-path
         name="secret_tmp"
         path="secret_tmp/" />
+    <cache-path
+        name="shared_downloads"
+        path="shared_downloads/" />
+    <files-path
+        name="received_media"
+        path="received_media/" />
 </paths>

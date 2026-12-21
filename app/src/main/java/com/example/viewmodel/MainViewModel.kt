@@ -350,7 +350,8 @@ class MainViewModel(
         about: String,
         successMsg: String,
         avatarColorHex: String? = null,
-        photoBase64: String? = null
+        photoBase64: String? = null,
+        coverPhotoBase64: String? = null
     ) {
         val profile = (profileState.value as? UiState.Success)?.data ?: return
         viewModelScope.launch {
@@ -360,7 +361,8 @@ class MainViewModel(
                 newName = name,
                 newAbout = about,
                 newAvatarColorHex = avatarColorHex,
-                newPhotoBase64 = photoBase64
+                newPhotoBase64 = photoBase64,
+                newCoverPhotoBase64 = coverPhotoBase64
             )
                 .onSuccess {
                     _events.emit(MainEvent.ShowMessage(successMsg))

@@ -667,9 +667,18 @@ class BartaRepository(
                 "messageType" to media.messageType,
                 "mediaBase64" to media.mediaBase64.takeIf { it.isNotBlank() }?.take(650_000),
                 "thumbBase64" to media.thumbBase64.takeIf { it.isNotBlank() }?.take(140_000),
-                "mediaMimeType" to media.mimeType.takeIf { it.isNotBlank() }?.take(64),
+                "mediaMimeType" to media.mimeType.takeIf { it.isNotBlank() }?.take(128),
                 "mediaDurationMs" to media.durationMs.coerceIn(0L, 36_000_000L).toInt(),
                 "localMediaUri" to media.localUri.takeIf { it.isNotBlank() }?.take(500),
+                "fileName" to media.fileName.takeIf { it.isNotBlank() }?.take(240),
+                "fileSizeBytes" to media.rawFileSizeBytes.coerceIn(0L, 104_857_600L).toInt(),
+                "mediaWidth" to media.mediaWidth.coerceIn(0, 16_000),
+                "mediaHeight" to media.mediaHeight.coerceIn(0, 16_000),
+                "mediaBitrate" to media.mediaBitrate.coerceIn(0L, 500_000_000L).toInt(),
+                "mediaFps" to media.mediaFps.coerceIn(0f, 240f).toDouble(),
+                "mediaChecksumSha256" to media.sha256.takeIf { it.isNotBlank() }?.take(64),
+                "isOriginalQuality" to media.isOriginalQuality,
+                "uploadComplete" to true,
                 "replyToMessageId" to replyTo?.id?.take(128),
                 "replyToSenderName" to replyTo?.senderName?.take(60),
                 "replyToText" to replyTo?.text?.take(200),
@@ -753,11 +762,22 @@ class BartaRepository(
     suspend fun toggleReaction(chatId: String, message: ChatMessage, emoji: String): Result<Unit> {
         val msgRef = db.collection("chats").document(chatId).collection("messages").document(message.id)
         return try {
-            requireUserId()
-            val nextReaction = if (message.reaction == emoji) "" else emoji.take(16)
+            val uid = requireUserId()
+            val nextMap = message.reactions.toMutableMap()
+            val currentMine = message.myReactionFor(uid)
+            val nextReactionForLegacy: String
+            if (currentMine == emoji) {
+                nextMap.remove(uid)
+                nextReactionForLegacy = nextMap.values.firstOrNull().orEmpty()
+            } else {
+                val safeEmoji = emoji.take(16)
+                nextMap[uid] = safeEmoji
+                nextReactionForLegacy = safeEmoji
+            }
             msgRef.update(
                 mapOf(
-                    "reaction" to nextReaction,
+                    "reaction" to nextReactionForLegacy.take(16),
+                    "reactions" to nextMap,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -872,7 +892,8 @@ class BartaRepository(
         newName: String,
         newAbout: String,
         newAvatarColorHex: String? = null,
-        newPhotoBase64: String? = null
+        newPhotoBase64: String? = null,
+        newCoverPhotoBase64: String? = null
     ): Result<Unit> {
         val cleanName = newName.trim().take(60)
         if (cleanName.isBlank()) {
@@ -902,6 +923,11 @@ class BartaRepository(
                 val safePhoto = newPhotoBase64.take(115_000)
                 userUpdates["photoBase64"] = safePhoto
                 handleUpdates["photoBase64"] = safePhoto
+            }
+            if (newCoverPhotoBase64 != null) {
+                val safeCover = newCoverPhotoBase64.take(150_000)
+                userUpdates["coverPhotoBase64"] = safeCover
+                handleUpdates["coverPhotoBase64"] = safeCover
             }
 
             userRef.update(userUpdates).await()
@@ -1008,12 +1034,15 @@ class BartaRepository(
         media: PreparedMedia,
         rawCaption: String,
         replyTo: ChatMessage? = null,
+        context: android.content.Context? = null,
         onProgress: (Int) -> Unit = {}
     ): Result<Unit> {
         val file = java.io.File(media.localFilePath)
         val chunks = com.example.media.MediaAttachmentHelper.splitFileToBase64Chunks(file)
-        if (chunks.isEmpty() || chunks.size > 25) {
-            return Result.failure(IllegalArgumentException("Video file is too large or unreadable"))
+        if (chunks.isEmpty() || chunks.size > com.example.media.MediaAttachmentHelper.MAX_CHUNKS) {
+            return Result.failure(
+                IllegalArgumentException("File exceeds maximum cloud transfer limit (25 MB) or is unreadable")
+            )
         }
 
         val resolvedChat = chatSnapshot ?: run {
@@ -1032,7 +1061,16 @@ class BartaRepository(
         val caption = rawCaption.trim().take(2000)
         val messageText = caption.ifBlank { media.previewLabel }
         val chatRef = db.collection("chats").document(resolvedChat.id)
-        val msgRef = chatRef.collection("messages").document()
+        val transferKey = if (media.sha256.isNotBlank()) "${resolvedChat.id}_${media.sha256.take(24)}" else ""
+        val savedResume = if (context != null && transferKey.isNotBlank()) {
+            com.example.media.UploadResumeStore.loadResume(context, transferKey)
+        } else null
+        val msgRef = if (savedResume != null) {
+            chatRef.collection("messages").document(savedResume.messageId)
+        } else {
+            chatRef.collection("messages").document()
+        }
+        val completedSet = savedResume?.completedChunks?.toMutableSet() ?: mutableSetOf()
 
         return try {
             val uid = requireUserId()
@@ -1040,43 +1078,89 @@ class BartaRepository(
             val members = resolvedChat.memberUids.ifEmpty { listOf(uid) }.take(20)
             onProgress(5)
 
-            // Create message shell first with videoChunkCount so recipient sees it after chunks complete
-            val msgPayload = mapOf(
-                "chatId" to resolvedChat.id,
-                "senderId" to uid,
-                "senderName" to senderName,
-                "memberUids" to members,
-                "text" to messageText,
-                "messageType" to media.messageType,
-                "thumbBase64" to media.thumbBase64.takeIf { it.isNotBlank() }?.take(140_000),
-                "mediaMimeType" to media.mimeType.takeIf { it.isNotBlank() }?.take(64),
-                "mediaDurationMs" to media.durationMs.coerceIn(0L, 36_000_000L).toInt(),
-                "videoChunkCount" to chunks.size,
-                "localMediaUri" to media.localUri.takeIf { it.isNotBlank() }?.take(500),
-                "replyToMessageId" to replyTo?.id?.take(128),
-                "replyToSenderName" to replyTo?.senderName?.take(60),
-                "replyToText" to replyTo?.text?.take(200),
-                "starredByUids" to emptyList<String>(),
-                "readByUids" to listOf(uid),
-                "edited" to false,
-                "deleted" to false,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            ).filterValues { it != null }
-            msgRef.set(msgPayload).await()
+            if (savedResume == null) {
+                val msgPayload = mapOf(
+                    "chatId" to resolvedChat.id,
+                    "senderId" to uid,
+                    "senderName" to senderName,
+                    "memberUids" to members,
+                    "text" to messageText,
+                    "messageType" to media.messageType,
+                    "thumbBase64" to media.thumbBase64.takeIf { it.isNotBlank() }?.take(140_000),
+                    "mediaMimeType" to media.mimeType.takeIf { it.isNotBlank() }?.take(128),
+                    "mediaDurationMs" to media.durationMs.coerceIn(0L, 36_000_000L).toInt(),
+                    "videoChunkCount" to chunks.size,
+                    "localMediaUri" to media.localUri.takeIf { it.isNotBlank() }?.take(500),
+                    "fileName" to media.fileName.takeIf { it.isNotBlank() }?.take(240),
+                    "fileSizeBytes" to media.rawFileSizeBytes.coerceIn(0L, 104_857_600L).toInt(),
+                    "mediaWidth" to media.mediaWidth.coerceIn(0, 16_000),
+                    "mediaHeight" to media.mediaHeight.coerceIn(0, 16_000),
+                    "mediaBitrate" to media.mediaBitrate.coerceIn(0L, 500_000_000L).toInt(),
+                    "mediaFps" to media.mediaFps.coerceIn(0f, 240f).toDouble(),
+                    "mediaChecksumSha256" to media.sha256.takeIf { it.isNotBlank() }?.take(64),
+                    "isOriginalQuality" to media.isOriginalQuality,
+                    "uploadComplete" to false,
+                    "replyToMessageId" to replyTo?.id?.take(128),
+                    "replyToSenderName" to replyTo?.senderName?.take(60),
+                    "replyToText" to replyTo?.text?.take(200),
+                    "starredByUids" to emptyList<String>(),
+                    "readByUids" to listOf(uid),
+                    "edited" to false,
+                    "deleted" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                msgRef.set(msgPayload).await()
+                if (context != null && transferKey.isNotBlank()) {
+                    com.example.media.UploadResumeStore.saveResume(context, transferKey, msgRef.id, completedSet)
+                }
+            }
 
             chunks.forEachIndexed { idx, base64Chunk ->
+                if (idx in completedSet) {
+                    val pct = 10 + (((idx + 1) * 85) / chunks.size)
+                    onProgress(pct.coerceIn(10, 95))
+                    return@forEachIndexed
+                }
                 val chunkPayload = mapOf(
                     "senderId" to uid,
                     "memberUids" to members,
                     "chunkIndex" to idx,
-                    "dataBase64" to base64Chunk.take(560_000),
+                    "dataBase64" to base64Chunk.take(600_000),
                     "createdAt" to FieldValue.serverTimestamp()
                 )
-                msgRef.collection("mediaChunks").document(idx.toString()).set(chunkPayload).await()
+                var lastErr: Exception? = null
+                var uploaded = false
+                for (attempt in 1..3) {
+                    try {
+                        msgRef.collection("mediaChunks").document(idx.toString()).set(chunkPayload).await()
+                        uploaded = true
+                        break
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        lastErr = e
+                        kotlinx.coroutines.delay(attempt * 500L)
+                    }
+                }
+                if (!uploaded) {
+                    throw lastErr ?: IllegalStateException("Failed to upload chunk #$idx")
+                }
+                completedSet.add(idx)
+                if (context != null && transferKey.isNotBlank()) {
+                    com.example.media.UploadResumeStore.saveResume(context, transferKey, msgRef.id, completedSet)
+                }
                 val pct = 10 + (((idx + 1) * 85) / chunks.size)
                 onProgress(pct.coerceIn(10, 95))
             }
+
+            msgRef.update(
+                mapOf(
+                    "uploadComplete" to true,
+                    "videoChunkCount" to chunks.size,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
 
             val chatPreview = if (caption.isNotBlank()) "${media.previewLabel}: $caption" else media.previewLabel
             chatRef.update(
@@ -1089,6 +1173,9 @@ class BartaRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            if (context != null && transferKey.isNotBlank()) {
+                com.example.media.UploadResumeStore.clearResume(context, transferKey)
+            }
             onProgress(100)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1113,13 +1200,25 @@ class BartaRepository(
                 .collection("messages").document(messageId)
                 .collection("mediaChunks")
             for (idx in 0 until chunkCount) {
-                val snap = baseRef.document(idx.toString()).get().await()
-                val data = snap.getString("dataBase64").orEmpty()
+                var data = ""
+                var lastErr: Exception? = null
+                for (attempt in 1..3) {
+                    try {
+                        val snap = baseRef.document(idx.toString()).get().await()
+                        data = snap.getString("dataBase64").orEmpty()
+                        if (data.isNotBlank()) break
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        lastErr = e
+                        kotlinx.coroutines.delay(attempt * 400L)
+                    }
+                }
                 if (data.isBlank()) {
-                    return Result.failure(NoSuchElementException("Video chunk #$idx not found"))
+                    return Result.failure(lastErr ?: NoSuchElementException("Media chunk #$idx not found"))
                 }
                 ordered.add(data)
-                onProgress((((idx + 1) * 100) / chunkCount).coerceIn(1, 100))
+                onProgress((((idx + 1) * 90) / chunkCount).coerceIn(1, 90))
             }
             Result.success(ordered)
         } catch (e: CancellationException) {
@@ -1556,6 +1655,64 @@ class BartaRepository(
             if (!removeInvitedUid.isNullOrBlank()) updates["invitedUids"] = FieldValue.arrayRemove(removeInvitedUid)
 
             callRef.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, callRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCallPrivacyProtection(
+        callId: String,
+        uid: String,
+        enabled: Boolean
+    ): Result<Unit> {
+        val callRef = db.collection("calls").document(callId)
+        return try {
+            requireUserId()
+            db.runTransaction { tx ->
+                val snap = tx.get(callRef)
+                val existing = (snap.get("privacyProtectionByUid") as? Map<*, *>)
+                    ?.entries
+                    ?.mapNotNull { (k, v) -> if (k is String && v is Boolean) k to v else null }
+                    ?.toMap()
+                    ?.toMutableMap() ?: mutableMapOf()
+                existing[uid] = enabled
+                tx.update(
+                    callRef,
+                    mapOf(
+                        "privacyProtectionByUid" to existing,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, callRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reportCallScreenshotAttempt(
+        callId: String,
+        uid: String,
+        userName: String
+    ): Result<Unit> {
+        val callRef = db.collection("calls").document(callId)
+        return try {
+            requireUserId()
+            callRef.update(
+                mapOf(
+                    "lastScreenshotAlertByUid" to uid.take(128),
+                    "lastScreenshotAlertByName" to userName.ifBlank { "Participant" }.take(60),
+                    "lastScreenshotAlertAtMs" to System.currentTimeMillis(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

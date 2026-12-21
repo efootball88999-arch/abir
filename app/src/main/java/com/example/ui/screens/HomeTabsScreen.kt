@@ -64,6 +64,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -102,6 +103,8 @@ import com.example.model.StatusUpdate
 import com.example.model.UiState
 import com.example.model.UserHandle
 import com.example.model.UserProfile
+import com.example.settings.ChatAlertAnimationStore
+import com.example.settings.ChatCardAnimationMode
 import com.example.ui.components.AddContactDialog
 import com.example.ui.components.BartaAvatar
 import com.example.ui.components.CreateGroupBottomSheet
@@ -604,6 +607,64 @@ private fun ChatsTabContent(
     onOpenChat: (String) -> Unit,
     onLongPressChat: (Chat) -> Unit
 ) {
+    val alertConfig by ChatAlertAnimationStore.config.collectAsStateWithLifecycle()
+    val seenMsgTsByChat = remember(currentUserId) { mutableMapOf<String, Long>() }
+    var chatsSeeded by remember(currentUserId) { mutableStateOf(false) }
+    val timedAlertExpiryByChat = remember(currentUserId) { mutableStateMapOf<String, Long>() }
+    var alertTickMs by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    val loadedChats = (chatsState as? UiState.Success)?.data.orEmpty()
+    LaunchedEffect(loadedChats, unreadCountsByChatId, alertConfig.enabled, alertConfig.mode, alertConfig.durationSeconds) {
+        if (loadedChats.isEmpty()) return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        if (!chatsSeeded) {
+            loadedChats.forEach { chat ->
+                val ts = chat.lastMessageAt?.toDate()?.time ?: chat.updatedAt?.toDate()?.time ?: 0L
+                seenMsgTsByChat[chat.id] = ts
+                val unread = unreadCountsByChatId[chat.id] ?: 0
+                if (unread > 0 && alertConfig.enabled && alertConfig.mode == ChatCardAnimationMode.FIXED_DURATION) {
+                    timedAlertExpiryByChat[chat.id] = now + alertConfig.durationSeconds * 1000L
+                }
+            }
+            chatsSeeded = true
+            alertTickMs = now
+            return@LaunchedEffect
+        }
+        loadedChats.forEach { chat ->
+            val ts = chat.lastMessageAt?.toDate()?.time ?: 0L
+            val prev = seenMsgTsByChat[chat.id] ?: 0L
+            val isIncoming = chat.lastMessageSenderId.isNotBlank() && chat.lastMessageSenderId != currentUserId
+            if (ts > prev) {
+                seenMsgTsByChat[chat.id] = ts
+                if (isIncoming && alertConfig.enabled && alertConfig.mode == ChatCardAnimationMode.FIXED_DURATION) {
+                    timedAlertExpiryByChat[chat.id] = now + alertConfig.durationSeconds * 1000L
+                    alertTickMs = now
+                }
+            }
+            val unread = unreadCountsByChatId[chat.id] ?: 0
+            if (unread == 0 && ts <= prev) {
+                // Keep freshly arrived timed animation running if needed; otherwise clear when read
+                if (alertConfig.mode == ChatCardAnimationMode.UNTIL_SEEN) {
+                    timedAlertExpiryByChat.remove(chat.id)
+                }
+            }
+        }
+    }
+
+    // Wake up once per second only while at least one fixed-duration alert is active
+    val hasActiveTimedAlert = timedAlertExpiryByChat.values.any { it > alertTickMs }
+    LaunchedEffect(hasActiveTimedAlert, timedAlertExpiryByChat.size) {
+        if (!hasActiveTimedAlert) return@LaunchedEffect
+        while (true) {
+            delay(500L)
+            val now = System.currentTimeMillis()
+            alertTickMs = now
+            val expired = timedAlertExpiryByChat.entries.filter { it.value <= now }.map { it.key }
+            expired.forEach { timedAlertExpiryByChat.remove(it) }
+            if (timedAlertExpiryByChat.isEmpty()) break
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 2.dp, bottom = 108.dp),
@@ -792,6 +853,11 @@ private fun ChatsTabContent(
                         }
                         val isHighlighted = index == 0 && searchQuery.isBlank()
                         val unreadCount = unreadCountsByChatId[chat.id] ?: 0
+                        val timedActive = (timedAlertExpiryByChat[chat.id] ?: 0L) > alertTickMs
+                        val shouldAnimateCard = alertConfig.enabled && when (alertConfig.mode) {
+                            ChatCardAnimationMode.UNTIL_SEEN -> unreadCount > 0 || timedActive
+                            ChatCardAnimationMode.FIXED_DURATION -> timedActive
+                        }
 
                         PipFloatingChatCard(
                             title = title,
@@ -806,8 +872,13 @@ private fun ChatsTabContent(
                             isTyping = isPeerTyping,
                             isSentByMe = isSentByMe,
                             unreadCount = unreadCount,
+                            isAlertAnimating = shouldAnimateCard,
+                            alertConfig = alertConfig,
                             isDark = isDark,
-                            onClick = { onOpenChat(chat.id) },
+                            onClick = {
+                                timedAlertExpiryByChat.remove(chat.id)
+                                onOpenChat(chat.id)
+                            },
                             onLongClick = { onLongPressChat(chat) },
                             testTag = "chat_row_${chat.id}"
                         )
