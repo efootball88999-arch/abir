@@ -12,6 +12,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,7 +36,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -44,12 +44,10 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Group
-import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Group
-import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -74,7 +72,11 @@ import com.example.settings.ChatCardAlertConfig
 import com.example.settings.ChatCardAnimationStyle
 import kotlin.math.PI
 import kotlin.math.sin
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -116,48 +118,23 @@ fun PipChatLogoMark(
                 spotColor = LiquidGlass.Aqua.copy(alpha = 0.35f)
             )
             .clip(LiquidGlass.SmallShape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.92f), Color(0xFFEFF3FF).copy(alpha = 0.84f))
-                )
-            )
             .border(
                 width = 1.2.dp,
                 brush = Brush.linearGradient(
-                    colors = listOf(Color.White, LiquidGlass.VioletSoft.copy(alpha = 0.55f), LiquidGlass.AquaSoft.copy(alpha = 0.7f))
+                    colors = listOf(Color.White, LiquidGlass.VioletSoft.copy(alpha = 0.65f), LiquidGlass.AquaSoft.copy(alpha = 0.75f))
                 ),
                 shape = LiquidGlass.SmallShape
             ),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(size * 0.68f)) {
-            val w = this.size.width
-            val h = this.size.height
-            val r = w * 0.42f
-            val cx = w * 0.5f
-            val cy = h * 0.46f
-
-            val bubbleBrush = Brush.linearGradient(
-                colors = listOf(LiquidGlass.VioletSoft, LiquidGlass.Violet, LiquidGlass.Aqua),
-                start = Offset(0f, 0f),
-                end = Offset(w, h)
-            )
-
-            val tail = Path().apply {
-                moveTo(cx - r * 0.55f, cy + r * 0.55f)
-                lineTo(cx - r * 0.82f, h * 0.94f)
-                lineTo(cx - r * 0.12f, cy + r * 0.78f)
-                close()
-            }
-            drawPath(path = tail, brush = bubbleBrush)
-            drawCircle(brush = bubbleBrush, radius = r, center = Offset(cx, cy))
-
-            val dotR = w * 0.07f
-            val dotGap = w * 0.19f
-            listOf(-dotGap, 0f, dotGap).forEach { dx ->
-                drawCircle(color = Color.White, radius = dotR, center = Offset(cx + dx, cy))
-            }
-        }
+        Image(
+            painter = painterResource(id = R.drawable.ic_launcher_foreground_img),
+            contentDescription = stringResource(R.string.app_name),
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(LiquidGlass.SmallShape)
+        )
     }
 }
 
@@ -350,151 +327,6 @@ fun PipSearchPill(
                 }
             }
         }
-    }
-}
-
-@Composable
-fun PipCreateStoryCard(
-    isDark: Boolean,
-    onClick: () -> Unit
-) {
-    val labelColor = if (isDark) LiquidGlass.DarkInk else PipInk
-
-    Box(
-        modifier = Modifier
-            .size(width = 86.dp, height = 104.dp)
-            .liquidGlassSurface(
-                shape = LiquidGlass.CardShape,
-                isDark = isDark,
-                tintBrush = iridescentGlassBrush(isDark),
-                borderWidth = 1.3.dp,
-                shadowElevation = 7.dp,
-                causticColor = LiquidGlass.Violet,
-                iridescentBorder = true
-            )
-            .clickable(onClick = onClick)
-            .testTag("my_status_card"),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .shadow(
-                        elevation = 5.dp,
-                        shape = CircleShape,
-                        ambientColor = Color.Black.copy(alpha = 0.14f),
-                        spotColor = LiquidGlass.Violet.copy(alpha = 0.25f)
-                    )
-                    .clip(CircleShape)
-                    .background(LiquidGlass.PurePill),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = "Create Story",
-                    tint = PipInk,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Text(
-                text = "Create\nStory",
-                color = labelColor,
-                fontSize = 11.5.sp,
-                lineHeight = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center
-            )
-        }
-    }
-}
-
-@Composable
-fun PipStoryAvatarItem(
-    name: String,
-    colorHex: String,
-    photoBase64: String,
-    isOnline: Boolean,
-    isViewed: Boolean,
-    isDark: Boolean,
-    onClick: () -> Unit
-) {
-    val ringBrush = if (isViewed) {
-        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.5f), Color(0xFFB5BAC9)))
-    } else {
-        Brush.sweepGradient(
-            listOf(LiquidGlass.Violet, LiquidGlass.Peach, LiquidGlass.Aqua, LiquidGlass.VioletSoft, LiquidGlass.Violet)
-        )
-    }
-    val innerGapColor = if (isDark) Color(0xFF1A1F30) else Color(0xFFF6F4F7)
-    val labelColor = if (isDark) LiquidGlass.DarkInk else PipInk
-    val firstName = name.trim().substringBefore(" ").ifBlank { name }.take(10)
-
-    Column(
-        modifier = Modifier
-            .width(78.dp)
-            .clip(LiquidGlass.SmallShape)
-            .clickable(onClick = onClick)
-            .padding(vertical = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Box(
-            modifier = Modifier.size(72.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .shadow(
-                        elevation = if (isViewed) 2.dp else 6.dp,
-                        shape = CircleShape,
-                        ambientColor = LiquidGlass.Violet.copy(alpha = 0.25f),
-                        spotColor = LiquidGlass.Aqua.copy(alpha = 0.28f)
-                    )
-                    .clip(CircleShape)
-                    .background(ringBrush)
-                    .padding(2.8.dp)
-                    .clip(CircleShape)
-                    .background(innerGapColor)
-                    .padding(2.2.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                BartaAvatar(
-                    name = name,
-                    colorHex = colorHex,
-                    photoBase64 = photoBase64,
-                    size = 62.dp,
-                    isOnline = false
-                )
-            }
-            if (isOnline) {
-                Box(
-                    modifier = Modifier
-                        .size(18.dp)
-                        .align(Alignment.BottomEnd)
-                        .offset(x = (-1).dp, y = (-1).dp)
-                        .shadow(3.dp, CircleShape, spotColor = PipOnlineDot.copy(alpha = 0.65f))
-                        .clip(CircleShape)
-                        .background(if (isDark) Color(0xFF141826) else Color.White)
-                        .padding(2.5.dp)
-                        .clip(CircleShape)
-                        .background(PipOnlineDot)
-                )
-            }
-        }
-        Text(
-            text = firstName,
-            color = labelColor,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
     }
 }
 
@@ -946,8 +778,7 @@ fun PipFloatingBottomBar(
     val items = listOf(
         PipNavSpec(0, "Chats", Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline, "nav_tab_chats"),
         PipNavSpec(1, "People", Icons.Rounded.Group, Icons.Outlined.Group, "nav_tab_contacts"),
-        PipNavSpec(2, "Stories", Icons.Rounded.SmartDisplay, Icons.Outlined.SmartDisplay, "nav_tab_updates"),
-        PipNavSpec(3, "Menu", Icons.Rounded.GridView, Icons.Outlined.GridView, "nav_tab_menu")
+        PipNavSpec(2, "Menu", Icons.Rounded.GridView, Icons.Outlined.GridView, "nav_tab_menu")
     )
 
     Box(

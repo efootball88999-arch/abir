@@ -111,16 +111,6 @@
     <string name="select_members_label">পরিচিতি থেকে সদস্য নির্বাচন করুন</string>
     <string name="create_group_button">গ্রুপ তৈরি করুন</string>
 
-    <!-- Updates / Status -->
-    <string name="status_section_my_status">আমার স্ট্যাটাস</string>
-    <string name="status_tap_to_add">নতুন স্ট্যাটাস আপডেট যোগ করুন</string>
-    <string name="status_recent_updates">সাম্প্রতিক আপডেট</string>
-    <string name="status_empty">এখনও কোনো স্ট্যাটাস আপডেট নেই</string>
-    <string name="status_create_title">স্ট্যাটাস লিখুন</string>
-    <string name="status_input_hint">আপনার মনের কথা লিখুন...</string>
-    <string name="status_post_button">পোস্ট করুন</string>
-    <string name="status_views_count">%1$d জন দেখেছেন</string>
-
     <!-- Contacts -->
     <string name="contacts_title">পরিচিতি</string>
     <string name="contacts_add_button">পরিচিতি যোগ করুন</string>

@@ -106,7 +106,8 @@ fun onGoogleSignInClicked(
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
-    onAuthCancelled: () -> Unit = {}
+    onAuthCancelled: () -> Unit = {},
+    clearCredentialsFirst: Boolean = false
 ) {
     val activity = context.findActivity() ?: run {
         onAuthError("Unable to launch Google Sign-In without an Activity context")
@@ -123,6 +124,11 @@ fun onGoogleSignInClicked(
 
     scope.launch {
         try {
+            if (clearCredentialsFirst) {
+                runCatching {
+                    credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                }
+            }
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
@@ -140,6 +146,36 @@ fun onGoogleSignInClicked(
             Log.e(TAG, "Google Sign-In failed", e)
             onAuthError(e.localizedMessage ?: "Sign in failed")
         }
+    }
+}
+
+suspend fun getGoogleIdTokenForReauth(
+    context: Context,
+    credentialManager: CredentialManager
+): Result<String> {
+    val activity = context.findActivity()
+        ?: return Result.failure(IllegalStateException("Unable to launch Google Sign-In without an Activity context."))
+    val clientId = getDefaultWebClientId(context)
+        ?: return Result.failure(IllegalStateException("Google Sign-In configuration missing."))
+    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+    val request = GetCredentialRequest.Builder()
+        .addCredentialOption(signInOption)
+        .build()
+    return try {
+        val cred = credentialManager.getCredential(activity, request).credential
+        if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+            val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+            Result.success(token)
+        } else {
+            Result.failure(IllegalStateException("Unexpected Google credential type."))
+        }
+    } catch (e: GetCredentialCancellationException) {
+        Result.failure(IllegalStateException("Google verification was cancelled."))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(TAG, "Google re-auth failed", e)
+        Result.failure(e)
     }
 }
 

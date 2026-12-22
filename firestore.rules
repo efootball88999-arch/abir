@@ -180,53 +180,6 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
-    function isValidStatus(data) {
-      return isValidId(data.authorId) &&
-             data.authorName is string &&
-             data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
-             data.authorAvatarColor is string && data.authorAvatarColor.size() <= 16 &&
-             data.text is string &&
-             data.text.size() >= 1 && data.text.size() <= 300 &&
-             data.backgroundHex is string &&
-             data.backgroundHex.size() >= 4 && data.backgroundHex.size() <= 16 &&
-             (!('authorPhotoBase64' in data) || (data.authorPhotoBase64 is string && data.authorPhotoBase64.size() <= 125000)) &&
-             (!('mediaType' in data) || data.mediaType in ['text', 'photo', 'multi_photo', 'video', 'voice', 'music', 'gif']) &&
-             (!('caption' in data) || (data.caption is string && data.caption.size() <= 300)) &&
-             (!('gradientId' in data) || (data.gradientId is string && data.gradientId.size() <= 32)) &&
-             (!('fontStyle' in data) || (data.fontStyle is string && data.fontStyle.size() <= 24)) &&
-             (!('fontSizeSp' in data) || (data.fontSizeSp is int && data.fontSizeSp >= 12 && data.fontSizeSp <= 60)) &&
-             (!('textAlign' in data) || data.textAlign in ['center', 'left', 'right']) &&
-             (!('textAnim' in data) || (data.textAnim is string && data.textAnim.size() <= 24)) &&
-             (!('textBgStyle' in data) || (data.textBgStyle is string && data.textBgStyle.size() <= 24)) &&
-             (!('mediaBase64' in data) || (data.mediaBase64 is string && data.mediaBase64.size() <= 650000)) &&
-             (!('thumbBase64' in data) || (data.thumbBase64 is string && data.thumbBase64.size() <= 150000)) &&
-             (!('extraPhotosJson' in data) || (data.extraPhotosJson is string && data.extraPhotosJson.size() <= 450000)) &&
-             (!('mediaMimeType' in data) || (data.mediaMimeType is string && data.mediaMimeType.size() <= 128)) &&
-             (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 240)) &&
-             (!('fileSizeBytes' in data) || (data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 104857600)) &&
-             (!('mediaDurationMs' in data) || (data.mediaDurationMs is int && data.mediaDurationMs >= 0 && data.mediaDurationMs <= 3600000)) &&
-             (!('mediaWidth' in data) || (data.mediaWidth is int && data.mediaWidth >= 0 && data.mediaWidth <= 16000)) &&
-             (!('mediaHeight' in data) || (data.mediaHeight is int && data.mediaHeight >= 0 && data.mediaHeight <= 16000)) &&
-             (!('mediaChecksumSha256' in data) || (data.mediaChecksumSha256 is string && data.mediaChecksumSha256.size() <= 64)) &&
-             (!('chunkCount' in data) || (data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 60)) &&
-             (!('isOriginalQuality' in data) || data.isOriginalQuality is bool) &&
-             (!('uploadComplete' in data) || data.uploadComplete is bool) &&
-             (!('musicTitle' in data) || (data.musicTitle is string && data.musicTitle.size() <= 120)) &&
-             (!('privacy' in data) || data.privacy in ['contacts', 'except', 'only', 'public']) &&
-             (!('allowedUids' in data) || isValidStringList(data.allowedUids, 0, 20)) &&
-             (!('excludedUids' in data) || isValidStringList(data.excludedUids, 0, 20)) &&
-             (!('mentionedUids' in data) || isValidStringList(data.mentionedUids, 0, 10)) &&
-             (!('mentionedNames' in data) || isValidStringList(data.mentionedNames, 0, 10)) &&
-             (!('allowDownload' in data) || data.allowDownload is bool) &&
-             (!('isArchived' in data) || data.isArchived is bool) &&
-             (!('isHighlighted' in data) || data.isHighlighted is bool) &&
-             (!('expiresAtMs' in data) || (data.expiresAtMs is int && data.expiresAtMs >= 0)) &&
-             isValidStringList(data.viewerUids, 1, 20) &&
-             isValidStringList(data.viewedByUids, 0, 20) &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
     function isValidCall(data) {
       return isValidId(data.chatId) &&
              isValidId(data.callerId) &&
@@ -516,75 +469,6 @@ service cloud.firestore {
           allow update: if false;
           allow delete: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && isValidId(chunkId) && existing().senderId == request.auth.uid;
         }
-      }
-    }
-
-    // 4. Status Updates Collection (Scoped to viewerUids + rich subcollections)
-    match /statuses/{statusId} {
-      allow get: if isSignedIn() && isValidId(statusId) && (resource == null || request.auth.uid in existing().viewerUids);
-      allow list: if isSignedIn() && request.auth.uid in resource.data.viewerUids;
-
-      allow create: if isSignedIn() &&
-                       isValidId(statusId) &&
-                       incoming().authorId == request.auth.uid &&
-                       request.auth.uid in incoming().viewerUids &&
-                       incoming().keys().hasAll(['authorId', 'authorName', 'authorAvatarColor', 'text', 'backgroundHex', 'viewerUids', 'viewedByUids', 'createdAt', 'updatedAt']) &&
-                       isValidStatus(incoming());
-
-      allow update: if isSignedIn() &&
-                       isValidId(statusId) &&
-                       request.auth.uid in existing().viewerUids &&
-                       incoming().authorId == existing().authorId &&
-                       incoming().createdAt == existing().createdAt &&
-                       isValidStatus(incoming()) && (
-                         incoming().diff(existing()).affectedKeys().hasOnly(['viewedByUids', 'updatedAt']) ||
-                         (existing().authorId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['isArchived', 'isHighlighted', 'uploadComplete', 'chunkCount', 'allowDownload', 'privacy', 'viewerUids', 'updatedAt']))
-                       );
-
-      allow delete: if isSignedIn() && isValidId(statusId) && existing().authorId == request.auth.uid;
-
-      // 4a. Status Viewers (owner reads all; viewer writes own receipt)
-      match /views/{viewerUid} {
-        allow get, list: if isSignedIn() && isValidId(statusId) &&
-                            exists(/databases/$(database)/documents/statuses/$(statusId)) &&
-                            (get(/databases/$(database)/documents/statuses/$(statusId)).data.authorId == request.auth.uid || viewerUid == request.auth.uid);
-        allow create, update: if isSignedIn() && isValidId(statusId) && viewerUid == request.auth.uid &&
-                                 exists(/databases/$(database)/documents/statuses/$(statusId)) &&
-                                 request.auth.uid in get(/databases/$(database)/documents/statuses/$(statusId)).data.viewerUids &&
-                                 incoming().viewerUid == request.auth.uid &&
-                                 incoming().viewerName is string && incoming().viewerName.size() <= 60 &&
-                                 incoming().viewedAt is timestamp && incoming().viewedAt <= request.time;
-        allow delete: if isSignedIn() && viewerUid == request.auth.uid;
-      }
-
-      // 4b. Status Reactions (allowed viewers read; reactor writes own)
-      match /reactions/{reactorUid} {
-        allow get, list: if isSignedIn() && isValidId(statusId) &&
-                            exists(/databases/$(database)/documents/statuses/$(statusId)) &&
-                            request.auth.uid in get(/databases/$(database)/documents/statuses/$(statusId)).data.viewerUids;
-        allow create, update: if isSignedIn() && isValidId(statusId) && reactorUid == request.auth.uid &&
-                                 exists(/databases/$(database)/documents/statuses/$(statusId)) &&
-                                 request.auth.uid in get(/databases/$(database)/documents/statuses/$(statusId)).data.viewerUids &&
-                                 incoming().reactorUid == request.auth.uid &&
-                                 incoming().emoji is string && incoming().emoji.size() >= 1 && incoming().emoji.size() <= 16 &&
-                                 incoming().createdAt is timestamp && incoming().createdAt <= request.time;
-        allow delete: if isSignedIn() && reactorUid == request.auth.uid;
-      }
-
-      // 4c. Status Media Chunks (supports large Photos, Videos, Voice, Music, GIFs up to ~25.2 MB)
-      match /mediaChunks/{chunkId} {
-        allow get: if isSignedIn() && isValidId(statusId) && isValidId(chunkId) && (resource == null || request.auth.uid in existing().viewerUids);
-        allow list: if isSignedIn() && request.auth.uid in resource.data.viewerUids;
-        allow create: if isSignedIn() && isValidId(statusId) && isValidId(chunkId) &&
-                         exists(/databases/$(database)/documents/statuses/$(statusId)) &&
-                         get(/databases/$(database)/documents/statuses/$(statusId)).data.authorId == request.auth.uid &&
-                         incoming().senderId == request.auth.uid &&
-                         request.auth.uid in incoming().viewerUids &&
-                         incoming().chunkIndex is int && incoming().chunkIndex >= 0 && incoming().chunkIndex < 60 &&
-                         incoming().dataBase64 is string && incoming().dataBase64.size() >= 1 && incoming().dataBase64.size() <= 600000 &&
-                         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
-        allow update: if false;
-        allow delete: if isSignedIn() && isValidId(statusId) && isValidId(chunkId) && existing().senderId == request.auth.uid;
       }
     }
 

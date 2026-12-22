@@ -30,9 +30,9 @@ import kotlinx.coroutines.withTimeout
 import java.util.Locale
 
 private const val TAG = "LiveVoiceTranslator"
-private const val PRIMARY_TIMEOUT_MS = 7_000L
-private const val FALLBACK_TIMEOUT_MS = 18_000L
-private const val MAX_CACHE_ENTRIES = 160
+private const val PRIMARY_TIMEOUT_MS = 4_000L
+private const val FALLBACK_TIMEOUT_MS = 6_000L
+private const val MAX_CACHE_ENTRIES = 200
 
 private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -83,13 +83,6 @@ object LiveVoiceTranslator {
         createTranslatorModel("gemini-4-hydrogen", ThinkingLevel.LOW)
     }
 
-    private fun isAppCheckError(e: Exception): Boolean {
-        val msg = generateSequence<Throwable>(e) { it.cause }
-            .joinToString(" ") { it.message.orEmpty() }
-            .lowercase()
-        return "app check" in msg || "appcheck" in msg || "attestation" in msg
-    }
-
     private fun isTransientFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) return true
         if (e is ServerException) {
@@ -115,7 +108,7 @@ object LiveVoiceTranslator {
             cache.get(cacheKey)?.let { return Result.success(it) }
         }
 
-        val prompt = "${sourceLang.englishName} -> ${targetLang.englishName}: $cleaned"
+        val prompt = "Translate from ${sourceLang.englishName} INTO ${targetLang.englishName}. Output ONLY the ${targetLang.englishName} translation.\n\"\"\"$cleaned\"\"\""
         val block: suspend (GenerativeModel) -> String = { model ->
             val sb = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
@@ -124,19 +117,25 @@ object LiveVoiceTranslator {
                     sb.append(delta)
                 }
             }
-            sb.toString().trim()
+            sb.toString().trim().removeSurrounding("\"")
         }
         return withContext(Dispatchers.IO) {
-            try {
-                val translated = runWithFallback(block)
-                if (translated.isNotBlank()) {
-                    synchronized(cache) { cache.put(cacheKey, translated) }
-                    return@withContext Result.success(translated)
+            if (!com.example.ai.ChatAiTranslator.isCloudBypassed()) {
+                try {
+                    val translated = runWithFallback(block)
+                    if (translated.isNotBlank()) {
+                        synchronized(cache) { cache.put(cacheKey, translated) }
+                        return@withContext Result.success(translated)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (com.example.ai.ChatAiTranslator.isAppCheckError(e)) {
+                        com.example.ai.ChatAiTranslator.markAppCheckRejected(TAG)
+                    } else {
+                        Log.w(TAG, "Cloud live translation unavailable; falling back to on-device ML Kit", e)
+                    }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Cloud live translation unavailable; falling back to on-device ML Kit", e)
             }
             val local = com.example.ai.OnDeviceMlKitTranslator.translate(
                 text = cleaned,
@@ -159,7 +158,7 @@ object LiveVoiceTranslator {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isTransientFailure(e)) throw e
+            if (com.example.ai.ChatAiTranslator.isAppCheckError(e) || !isTransientFailure(e)) throw e
             Log.w(TAG, "Primary translation hit transient failure; switching to fallback", e)
         }
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }

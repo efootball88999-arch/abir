@@ -211,6 +211,35 @@ object PrivacySecurityStore {
         }
     }
 
+    fun syncFromRemote(context: Context, firestore: FirebaseFirestore, uid: String) {
+        if (uid.isBlank()) return
+        firestore.collection("users").document(uid)
+            .get()
+            .addOnSuccessListener { snap ->
+                if (!snap.exists()) return@addOnSuccessListener
+                val cur = _config.value
+                val merged = cur.copy(
+                    lastSeenPrivacy = PrivacyVisibility.fromRaw(snap.getString("lastSeenPrivacy") ?: cur.lastSeenPrivacy.raw),
+                    onlinePrivacy = PrivacyVisibility.fromRaw(snap.getString("onlinePrivacy") ?: cur.onlinePrivacy.raw),
+                    photoPrivacy = PrivacyVisibility.fromRaw(snap.getString("photoPrivacy") ?: cur.photoPrivacy.raw),
+                    bioPrivacy = PrivacyVisibility.fromRaw(snap.getString("bioPrivacy") ?: cur.bioPrivacy.raw),
+                    messagePermission = PrivacyVisibility.fromRaw(snap.getString("messagePermission") ?: cur.messagePermission.raw),
+                    twoStepEnabled = snap.getBoolean("twoStepEnabled") ?: cur.twoStepEnabled
+                )
+                // Only keep twoStepEnabled active locally when a local PIN hash exists (so user isn't locked out after reinstall without a PIN).
+                val effective = if (merged.twoStepEnabled && merged.twoStepPinHash.isBlank()) {
+                    merged.copy(twoStepEnabled = false)
+                } else {
+                    merged
+                }
+                _config.value = effective
+                context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_JSON, toJson(effective))
+                    .apply()
+            }
+    }
+
     fun recordBytesSent(context: Context, bytes: Long) {
         if (bytes <= 0L) return
         update(context) { it.copy(dataSentBytes = it.dataSentBytes + bytes) }

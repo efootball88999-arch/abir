@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Timer
@@ -107,11 +108,18 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.auth.PendingRegistrationStore
+import com.example.auth.SavedAccountsStore
+import com.example.auth.getGoogleIdTokenForReauth
 import com.example.auth.signOutUser
+import com.example.data.AccountAuthProviderKind
 import com.example.data.BartaAccountRepository
+import com.example.data.DeleteAccountOutcome
 import com.example.model.UiState
+import com.example.notifications.ActiveCallService
 import com.example.notifications.PipChatMonitorService
 import com.example.notifications.PipNotificationHelper
+import com.example.secret.SecretSessionManager
 import com.example.settings.AppFontSize
 import com.example.settings.AppLanguage
 import com.example.settings.AppSettingsStore
@@ -161,9 +169,9 @@ fun SettingsScreen(
     onOpenReactionSettings: () -> Unit = {},
     onOpenChatAlertAnimation: () -> Unit = {},
     onOpenPrivacySecurity: () -> Unit = {},
-    onOpenStatusSettings: () -> Unit = {},
     onOpenBlockedUsers: () -> Unit = {},
-    onOpenDevices: () -> Unit = {}
+    onOpenDevices: () -> Unit = {},
+    onOpenAccountSwitcher: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -201,6 +209,8 @@ fun SettingsScreen(
     var showBackupDialog by remember { mutableStateOf(false) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var isDeletingAccount by remember { mutableStateOf(false) }
+    var deleteReauthProvider by remember { mutableStateOf<AccountAuthProviderKind?>(null) }
+    var deleteAccountError by remember { mutableStateOf<String?>(null) }
     var showPublishUpdateDialog by remember { mutableStateOf(false) }
     var isCheckingUpdates by remember { mutableStateOf(false) }
     var isPublishingUpdate by remember { mutableStateOf(false) }
@@ -382,14 +392,6 @@ fun SettingsScreen(
                         subtitle = "View active logins & sign out remote sessions",
                         onClick = onOpenDevices,
                         testTag = "settings_devices_row"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    SettingsActionRow(
-                        icon = Icons.Filled.AutoAwesome,
-                        title = "My Status Settings",
-                        subtitle = "Privacy, read receipts, quality, archive, screenshot guard & muted users",
-                        onClick = onOpenStatusSettings,
-                        testTag = "settings_status_settings_row"
                     )
                 }
             }
@@ -1001,6 +1003,14 @@ fun SettingsScreen(
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingsActionRow(
+                        icon = Icons.Filled.SwitchAccount,
+                        title = "Switch / Add Account",
+                        subtitle = "Manage multiple accounts and switch anytime",
+                        onClick = onOpenAccountSwitcher,
+                        testTag = "settings_switch_account_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
                         icon = Icons.AutoMirrored.Filled.Logout,
                         title = stringResource(R.string.action_sign_out),
                         subtitle = profile?.email,
@@ -1228,30 +1238,82 @@ fun SettingsScreen(
     }
 
     if (showDeleteAccountDialog) {
+        val cleanupAfterDelete: () -> Unit = {
+            showDeleteAccountDialog = false
+            deleteReauthProvider = null
+            deleteAccountError = null
+            PendingRegistrationStore.clear()
+            SavedAccountsStore.removeAccount(context, currentUserId)
+            SecretSessionManager.lockAll(context)
+            ActiveCallService.stop(context)
+            PipChatMonitorService.stop(context)
+            signOutUser(credentialManager, scope)
+        }
         DeleteAccountConfirmDialog(
             isDeleting = isDeletingAccount,
-            onConfirmDelete = {
+            reauthRequiredProvider = deleteReauthProvider,
+            errorMessage = deleteAccountError,
+            onConfirmDelete = { passwordInput ->
                 if (accountRepository == null) {
                     showDeleteAccountDialog = false
                     return@DeleteAccountConfirmDialog
                 }
                 isDeletingAccount = true
+                deleteAccountError = null
                 scope.launch {
-                    val result = accountRepository.deleteMyAccount(profile?.handle.orEmpty())
+                    val outcome = accountRepository.deleteMyAccount(
+                        handle = profile?.handle.orEmpty(),
+                        passwordForReauth = passwordInput
+                    )
                     isDeletingAccount = false
-                    result.onSuccess {
-                        showDeleteAccountDialog = false
-                        PipChatMonitorService.stop(context)
-                        signOutUser(credentialManager, scope)
-                    }.onFailure { err ->
-                        showDeleteAccountDialog = false
-                        snackbarHostState.showSnackbar(
-                            err.localizedMessage ?: "Please sign in again before deleting your account."
-                        )
+                    when (outcome) {
+                        DeleteAccountOutcome.Deleted -> cleanupAfterDelete()
+                        is DeleteAccountOutcome.ReauthRequired -> {
+                            deleteReauthProvider = outcome.providerKind
+                            deleteAccountError = outcome.message
+                        }
+                        is DeleteAccountOutcome.Failed -> {
+                            deleteAccountError = outcome.message
+                        }
                     }
                 }
             },
-            onDismiss = { showDeleteAccountDialog = false }
+            onVerifyWithGoogle = {
+                if (accountRepository == null) {
+                    showDeleteAccountDialog = false
+                    return@DeleteAccountConfirmDialog
+                }
+                isDeletingAccount = true
+                deleteAccountError = null
+                scope.launch {
+                    val tokenRes = getGoogleIdTokenForReauth(context, credentialManager)
+                    val idToken = tokenRes.getOrElse { err ->
+                        isDeletingAccount = false
+                        deleteAccountError = err.localizedMessage ?: "Google verification failed."
+                        return@launch
+                    }
+                    val outcome = accountRepository.deleteMyAccount(
+                        handle = profile?.handle.orEmpty(),
+                        googleIdTokenForReauth = idToken
+                    )
+                    isDeletingAccount = false
+                    when (outcome) {
+                        DeleteAccountOutcome.Deleted -> cleanupAfterDelete()
+                        is DeleteAccountOutcome.ReauthRequired -> {
+                            deleteReauthProvider = outcome.providerKind
+                            deleteAccountError = outcome.message
+                        }
+                        is DeleteAccountOutcome.Failed -> {
+                            deleteAccountError = outcome.message
+                        }
+                    }
+                }
+            },
+            onDismiss = {
+                showDeleteAccountDialog = false
+                deleteReauthProvider = null
+                deleteAccountError = null
+            }
         )
     }
 

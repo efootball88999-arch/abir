@@ -15,7 +15,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
@@ -88,6 +91,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -135,6 +139,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.webrtc.VideoTrack
 import kotlin.math.roundToInt
@@ -147,6 +152,7 @@ fun CallScreen(
     isInPipMode: Boolean = false,
     isMinimized: Boolean = false,
     onMinimize: () -> Unit = {},
+    onExpand: () -> Unit = {},
     onCallFinished: () -> Unit
 ) {
     val context = LocalContext.current
@@ -310,41 +316,52 @@ fun CallScreen(
     }
 
     val hideUiForMinimize = isMinimized && !isInPipMode
+    val isMinimizedVideoPiP = hideUiForMinimize && activeSession?.kind() == CallKind.VIDEO
     Surface(
-        modifier = if (hideUiForMinimize) Modifier.size(0.dp) else Modifier.fillMaxSize(),
-        color = Color(0xFF0E0D24)
+        modifier = when {
+            isMinimizedVideoPiP -> Modifier.fillMaxSize()
+            hideUiForMinimize -> Modifier.size(0.dp)
+            else -> Modifier.fillMaxSize()
+        },
+        color = if (isMinimizedVideoPiP) Color.Transparent else Color(0xFF0E0D24)
     ) {
         when (val state = callState) {
-            is UiState.Loading -> Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            is UiState.Loading -> if (!isMinimizedVideoPiP) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                }
             }
-            is UiState.Error -> Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = state.message,
-                        color = Color.White,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Button(onClick = onCallFinished) {
-                        Text(stringResource(R.string.action_back))
+            is UiState.Error -> if (!isMinimizedVideoPiP) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = state.message,
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Button(onClick = onCallFinished) {
+                            Text(stringResource(R.string.action_back))
+                        }
                     }
                 }
             }
             is UiState.Success -> {
                 val call = state.data
                 if (call == null) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Button(onClick = onCallFinished) {
-                            Text(stringResource(R.string.action_back))
+                    if (!isMinimizedVideoPiP) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Button(onClick = onCallFinished) {
+                                Text(stringResource(R.string.action_back))
+                            }
                         }
                     }
                 } else {
@@ -362,6 +379,7 @@ fun CallScreen(
                         isInPipMode = isInPipMode,
                         isMinimized = isMinimized,
                         onMinimize = onMinimize,
+                        onExpand = onExpand,
                         onRequestPermissions = {
                             permissionLauncher.launch(
                                 arrayOf(
@@ -399,6 +417,7 @@ private fun ActiveCallContent(
     isInPipMode: Boolean,
     isMinimized: Boolean,
     onMinimize: () -> Unit,
+    onExpand: () -> Unit,
     onRequestPermissions: () -> Unit,
     onAccept: () -> Unit,
     onDecline: () -> Unit,
@@ -859,6 +878,30 @@ private fun ActiveCallContent(
     val showLocalPip = isTwoPartyConnected && localVideoOn && hasCameraPermission && isVideoCall
 
     if (isMinimized && !isInPipMode) {
+        if (!isVideoCall) return
+        MinimizedFloatingVideoWindow(
+            peerName = peerName,
+            peerColor = peerColor,
+            statusLabel = statusText,
+            localMuted = localMuted,
+            anyProtected = anyProtected,
+            isFrontCamera = isFrontCamera,
+            hasCameraPermission = hasCameraPermission,
+            localVideoOn = localVideoOn,
+            isRelayActive = isRelayActive,
+            selectedResolution = selectedResolution,
+            showRemoteWebRtcVideo = showRemoteWebRtcVideo,
+            remoteRtcTrack = remoteRtcTrack,
+            webrtcEngine = webrtcEngine,
+            showRemoteRelayVideo = showRemoteRelayVideo,
+            remoteRelayFrame = remoteRelayFrame,
+            onUploadRelayFrame = { b64 ->
+                viewModel.sendRelayVideoFrame(myRole, latestCall.memberUids, b64)
+            },
+            onExpand = onExpand,
+            onToggleMute = onToggleMute,
+            onEndCall = onEndCall
+        )
         return
     }
 
@@ -2151,3 +2194,337 @@ private fun CallControlButton(
         }
     }
 }
+
+@Composable
+private fun MinimizedFloatingVideoWindow(
+    peerName: String,
+    peerColor: String,
+    statusLabel: String,
+    localMuted: Boolean,
+    anyProtected: Boolean,
+    isFrontCamera: Boolean,
+    hasCameraPermission: Boolean,
+    localVideoOn: Boolean,
+    isRelayActive: Boolean,
+    selectedResolution: VideoCallResolution,
+    showRemoteWebRtcVideo: Boolean,
+    remoteRtcTrack: VideoTrack?,
+    webrtcEngine: WebRtcCallEngine?,
+    showRemoteRelayVideo: Boolean,
+    remoteRelayFrame: Bitmap?,
+    onUploadRelayFrame: (String) -> Unit,
+    onExpand: () -> Unit,
+    onToggleMute: () -> Unit,
+    onEndCall: () -> Unit
+) {
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    var showControls by remember { mutableStateOf(true) }
+
+    LaunchedEffect(showControls) {
+        if (showControls) {
+            delay(3200L)
+            showControls = false
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        val cardW = 148.dp
+        val cardH = 206.dp
+        val marginDp = 12.dp
+        val containerWpx = with(density) { maxWidth.toPx() }
+        val containerHpx = with(density) { maxHeight.toPx() }
+        val cardWpx = with(density) { cardW.toPx() }
+        val cardHpx = with(density) { cardH.toPx() }
+        val marginPx = with(density) { marginDp.toPx() }
+        val maxX = (containerWpx - cardWpx - marginPx).coerceAtLeast(marginPx)
+        val maxY = (containerHpx - cardHpx - marginPx).coerceAtLeast(marginPx)
+
+        val xAnim = remember { Animatable(0f) }
+        val yAnim = remember { Animatable(0f) }
+        var initialized by remember { mutableStateOf(false) }
+
+        LaunchedEffect(maxX, maxY) {
+            if (!initialized && containerWpx > 0f && containerHpx > 0f) {
+                xAnim.snapTo(maxX)
+                yAnim.snapTo(marginPx)
+                initialized = true
+            } else if (initialized) {
+                xAnim.snapTo(xAnim.value.coerceIn(marginPx, maxX))
+                yAnim.snapTo(yAnim.value.coerceIn(marginPx, maxY))
+            }
+        }
+
+        val shape = RoundedCornerShape(22.dp)
+        val borderColor = if (anyProtected) Color(0xFF34D399) else Color.White.copy(alpha = 0.55f)
+
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(xAnim.value.roundToInt(), yAnim.value.roundToInt()) }
+                .size(width = cardW, height = cardH)
+                .shadow(18.dp, shape, clip = false)
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF282068), Color(0xFF141232), Color(0xFF0B0D1F))
+                    )
+                )
+                .border(1.5.dp, borderColor, shape)
+                .pointerInput(maxX, maxY, containerWpx) {
+                    detectDragGestures(
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            val nextX = (xAnim.value + dragAmount.x).coerceIn(marginPx, maxX)
+                            val nextY = (yAnim.value + dragAmount.y).coerceIn(marginPx, maxY)
+                            scope.launch {
+                                xAnim.snapTo(nextX)
+                                yAnim.snapTo(nextY)
+                            }
+                        },
+                        onDragEnd = {
+                            val centerX = xAnim.value + cardWpx / 2f
+                            val snapTargetX = if (centerX < containerWpx / 2f) marginPx else maxX
+                            scope.launch {
+                                xAnim.animateTo(
+                                    targetValue = snapTargetX,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.78f,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                )
+                            }
+                        }
+                    )
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { showControls = !showControls },
+                        onDoubleTap = { onExpand() }
+                    )
+                }
+                .testTag("minimized_video_pip_window")
+        ) {
+            // Keep relay camera sending in background while viewing remote relay frame
+            if (isRelayActive && showRemoteRelayVideo && localVideoOn && hasCameraPermission) {
+                CameraXPreviewAndRelaySurface(
+                    isFrontCamera = isFrontCamera,
+                    enableRelayFrameCapture = true,
+                    relayMaxDimension = selectedResolution.relayMaxDimension,
+                    relayQuality = selectedResolution.relayQuality,
+                    relayIntervalMs = selectedResolution.relayIntervalMs,
+                    onFrameEncoded = onUploadRelayFrame,
+                    modifier = Modifier.size(1.dp)
+                )
+            }
+
+            when {
+                showRemoteWebRtcVideo && webrtcEngine != null -> {
+                    WebRtcVideoSurface(
+                        videoTrack = remoteRtcTrack,
+                        eglBase = webrtcEngine.eglBase,
+                        mirror = false,
+                        isOverlay = true,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("minimized_remote_webrtc_video")
+                    )
+                }
+                showRemoteRelayVideo && remoteRelayFrame != null -> {
+                    Image(
+                        bitmap = remoteRelayFrame.asImageBitmap(),
+                        contentDescription = stringResource(R.string.call_remote_video_cd),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("minimized_remote_relay_video")
+                    )
+                }
+                localVideoOn && hasCameraPermission -> {
+                    CameraXPreviewAndRelaySurface(
+                        isFrontCamera = isFrontCamera,
+                        enableRelayFrameCapture = isRelayActive,
+                        relayMaxDimension = selectedResolution.relayMaxDimension,
+                        relayQuality = selectedResolution.relayQuality,
+                        relayIntervalMs = selectedResolution.relayIntervalMs,
+                        onFrameEncoded = if (isRelayActive) onUploadRelayFrame else ({}),
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                else -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        BartaAvatar(
+                            name = peerName,
+                            colorHex = peerColor,
+                            size = 58.dp
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = peerName,
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Top status badge (timer + live dot + optional protection shield)
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.52f),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF34D399))
+                        )
+                        Text(
+                            text = statusLabel,
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (anyProtected) {
+                    Surface(
+                        color = Color(0xFF10B981).copy(alpha = 0.85f),
+                        shape = CircleShape
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Shield,
+                            contentDescription = "Protected",
+                            tint = Color.White,
+                            modifier = Modifier
+                                .padding(4.dp)
+                                .size(12.dp)
+                        )
+                    }
+                }
+            }
+
+            // Tap-to-toggle compact control strip (48.dp touch targets fit evenly across 148.dp)
+            AnimatedVisibility(
+                visible = showControls,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.74f))
+                            )
+                        )
+                        .padding(horizontal = 2.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .clickable(onClick = onToggleMute)
+                            .testTag("minimized_video_mute")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(if (localMuted) Color.White else Color.Black.copy(alpha = 0.45f))
+                        ) {
+                            Icon(
+                                imageVector = if (localMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
+                                contentDescription = stringResource(R.string.call_mute_cd),
+                                tint = if (localMuted) Color(0xFF0B141A) else Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .clickable(onClick = onExpand)
+                            .testTag("minimized_video_expand")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.45f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.OpenInFull,
+                                contentDescription = "Expand video call",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .clickable(onClick = onEndCall)
+                            .testTag("minimized_video_end")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFE53935))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CallEnd,
+                                contentDescription = stringResource(R.string.call_end_cd),
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

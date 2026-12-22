@@ -55,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -159,128 +160,103 @@ fun LiquidGlassBackdrop(
                 }
             )
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-
-            if (isDark) {
-                // Smoked glass iridescent aurora caustics
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(LiquidGlass.Violet.copy(alpha = 0.24f), Color.Transparent),
-                        center = Offset(w * 0.16f, h * 0.14f),
-                        radius = w * 0.72f
-                    ),
-                    radius = w * 0.72f,
-                    center = Offset(w * 0.16f, h * 0.14f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(LiquidGlass.Aqua.copy(alpha = 0.20f), Color.Transparent),
-                        center = Offset(w * 0.88f, h * 0.34f),
-                        radius = w * 0.68f
-                    ),
-                    radius = w * 0.68f,
-                    center = Offset(w * 0.88f, h * 0.34f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(LiquidGlass.Peach.copy(alpha = 0.14f), Color.Transparent),
-                        center = Offset(w * 0.22f, h * 0.76f),
-                        radius = w * 0.65f
-                    ),
-                    radius = w * 0.65f,
-                    center = Offset(w * 0.22f, h * 0.76f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(LiquidGlass.VioletSoft.copy(alpha = 0.18f), Color.Transparent),
-                        center = Offset(w * 0.84f, h * 0.88f),
-                        radius = w * 0.62f
-                    ),
-                    radius = w * 0.62f,
-                    center = Offset(w * 0.84f, h * 0.88f)
-                )
-            } else {
-                // Warm sunlight shaft from upper-left like the reference studio render
-                val beamPath = Path().apply {
-                    moveTo(0f, 0f)
-                    lineTo(w * 0.56f, 0f)
-                    lineTo(w * 0.96f, h * 0.58f)
-                    lineTo(w * 0.18f, h * 0.72f)
-                    close()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    if (isDark) {
+                        val b1 = Brush.radialGradient(
+                            colors = listOf(LiquidGlass.Violet.copy(alpha = 0.24f), Color.Transparent),
+                            center = Offset(w * 0.16f, h * 0.14f),
+                            radius = w * 0.72f
+                        )
+                        val b2 = Brush.radialGradient(
+                            colors = listOf(LiquidGlass.Aqua.copy(alpha = 0.20f), Color.Transparent),
+                            center = Offset(w * 0.88f, h * 0.34f),
+                            radius = w * 0.68f
+                        )
+                        val b3 = Brush.radialGradient(
+                            colors = listOf(LiquidGlass.Peach.copy(alpha = 0.14f), Color.Transparent),
+                            center = Offset(w * 0.22f, h * 0.76f),
+                            radius = w * 0.65f
+                        )
+                        val b4 = Brush.radialGradient(
+                            colors = listOf(LiquidGlass.VioletSoft.copy(alpha = 0.18f), Color.Transparent),
+                            center = Offset(w * 0.84f, h * 0.88f),
+                            radius = w * 0.62f
+                        )
+                        onDrawBehind {
+                            drawCircle(brush = b1, radius = w * 0.72f, center = Offset(w * 0.16f, h * 0.14f))
+                            drawCircle(brush = b2, radius = w * 0.68f, center = Offset(w * 0.88f, h * 0.34f))
+                            drawCircle(brush = b3, radius = w * 0.65f, center = Offset(w * 0.22f, h * 0.76f))
+                            drawCircle(brush = b4, radius = w * 0.62f, center = Offset(w * 0.84f, h * 0.88f))
+                        }
+                    } else {
+                        val beamPath = Path().apply {
+                            moveTo(0f, 0f)
+                            lineTo(w * 0.56f, 0f)
+                            lineTo(w * 0.96f, h * 0.58f)
+                            lineTo(w * 0.18f, h * 0.72f)
+                            close()
+                        }
+                        val beamBrush = Brush.linearGradient(
+                            colors = listOf(
+                                Color(0xFFFFF8F0).copy(alpha = 0.58f),
+                                Color(0xFFFFF3EA).copy(alpha = 0.16f),
+                                Color.Transparent
+                            ),
+                            start = Offset(0f, 0f),
+                            end = Offset(w * 0.72f, h * 0.55f)
+                        )
+                        val shadowPlane = Path().apply {
+                            moveTo(w * 0.52f, 0f)
+                            lineTo(w, 0f)
+                            lineTo(w, h * 0.62f)
+                            lineTo(w * 0.92f, h * 0.54f)
+                            close()
+                        }
+                        val shadowBrush = Brush.linearGradient(
+                            colors = listOf(
+                                Color(0xFF7D8A9C).copy(alpha = 0.24f),
+                                Color(0xFF9BA7B8).copy(alpha = 0.10f),
+                                Color.Transparent
+                            ),
+                            start = Offset(w * 0.75f, 0f),
+                            end = Offset(w * 0.75f, h * 0.62f)
+                        )
+                        val c1 = Brush.radialGradient(
+                            colors = listOf(LiquidGlass.Violet.copy(alpha = 0.18f), Color.Transparent),
+                            center = Offset(w * 0.18f, h * 0.22f),
+                            radius = w * 0.52f
+                        )
+                        val c2 = Brush.radialGradient(
+                            colors = listOf(LiquidGlass.Aqua.copy(alpha = 0.22f), Color.Transparent),
+                            center = Offset(w * 0.86f, h * 0.28f),
+                            radius = w * 0.56f
+                        )
+                        val c3 = Brush.radialGradient(
+                            colors = listOf(LiquidGlass.Peach.copy(alpha = 0.22f), Color.Transparent),
+                            center = Offset(w * 0.14f, h * 0.70f),
+                            radius = w * 0.50f
+                        )
+                        val c4 = Brush.radialGradient(
+                            colors = listOf(LiquidGlass.SkyGlow.copy(alpha = 0.26f), Color.Transparent),
+                            center = Offset(w * 0.84f, h * 0.84f),
+                            radius = w * 0.58f
+                        )
+                        onDrawBehind {
+                            drawPath(path = beamPath, brush = beamBrush)
+                            drawPath(path = shadowPlane, brush = shadowBrush)
+                            drawCircle(brush = c1, radius = w * 0.52f, center = Offset(w * 0.18f, h * 0.22f))
+                            drawCircle(brush = c2, radius = w * 0.56f, center = Offset(w * 0.86f, h * 0.28f))
+                            drawCircle(brush = c3, radius = w * 0.50f, center = Offset(w * 0.14f, h * 0.70f))
+                            drawCircle(brush = c4, radius = w * 0.58f, center = Offset(w * 0.84f, h * 0.84f))
+                        }
+                    }
                 }
-                drawPath(
-                    path = beamPath,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xFFFFF8F0).copy(alpha = 0.58f),
-                            Color(0xFFFFF3EA).copy(alpha = 0.16f),
-                            Color.Transparent
-                        ),
-                        start = Offset(0f, 0f),
-                        end = Offset(w * 0.72f, h * 0.55f)
-                    )
-                )
-                // Diagonal cool shadow plane upper-right for depth contrast
-                val shadowPlane = Path().apply {
-                    moveTo(w * 0.52f, 0f)
-                    lineTo(w, 0f)
-                    lineTo(w, h * 0.62f)
-                    lineTo(w * 0.92f, h * 0.54f)
-                    close()
-                }
-                drawPath(
-                    path = shadowPlane,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xFF7D8A9C).copy(alpha = 0.24f),
-                            Color(0xFF9BA7B8).copy(alpha = 0.10f),
-                            Color.Transparent
-                        ),
-                        start = Offset(w * 0.75f, 0f),
-                        end = Offset(w * 0.75f, h * 0.62f)
-                    )
-                )
-                // Soft iridescent caustic blooms beneath glass elements
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(LiquidGlass.Violet.copy(alpha = 0.18f), Color.Transparent),
-                        center = Offset(w * 0.18f, h * 0.22f),
-                        radius = w * 0.52f
-                    ),
-                    radius = w * 0.52f,
-                    center = Offset(w * 0.18f, h * 0.22f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(LiquidGlass.Aqua.copy(alpha = 0.22f), Color.Transparent),
-                        center = Offset(w * 0.86f, h * 0.28f),
-                        radius = w * 0.56f
-                    ),
-                    radius = w * 0.56f,
-                    center = Offset(w * 0.86f, h * 0.28f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(LiquidGlass.Peach.copy(alpha = 0.22f), Color.Transparent),
-                        center = Offset(w * 0.14f, h * 0.70f),
-                        radius = w * 0.50f
-                    ),
-                    radius = w * 0.50f,
-                    center = Offset(w * 0.14f, h * 0.70f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(LiquidGlass.SkyGlow.copy(alpha = 0.26f), Color.Transparent),
-                        center = Offset(w * 0.84f, h * 0.84f),
-                        radius = w * 0.58f
-                    ),
-                    radius = w * 0.58f,
-                    center = Offset(w * 0.84f, h * 0.84f)
-                )
-            }
-        }
+        )
         content()
     }
 }

@@ -104,21 +104,30 @@ data class UserHandle(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
-    fun isOnlineNow(nowMillis: Long = System.currentTimeMillis()): Boolean {
-        if (onlinePrivacy == PrivacyVisibility.NOBODY.raw) return false
+    private fun isVisibleFor(setting: String, isContact: Boolean): Boolean = when (setting) {
+        PrivacyVisibility.NOBODY.raw -> false
+        PrivacyVisibility.CONTACTS.raw -> isContact
+        else -> true
+    }
+
+    fun isOnlineNow(nowMillis: Long = System.currentTimeMillis(), isContact: Boolean = true): Boolean {
+        if (!isVisibleFor(onlinePrivacy, isContact)) return false
         val atMillis = lastSeenAt?.toDate()?.time ?: return false
         return (nowMillis - atMillis) in 0L..120_000L
     }
 
-    fun visibleLastSeenMillis(): Long =
-        if (lastSeenPrivacy == PrivacyVisibility.NOBODY.raw) 0L
+    fun visibleLastSeenMillis(isContact: Boolean = true): Long =
+        if (!isVisibleFor(lastSeenPrivacy, isContact)) 0L
         else lastSeenAt?.toDate()?.time ?: 0L
 
-    fun visibleBio(): String =
-        if (bioPrivacy == PrivacyVisibility.NOBODY.raw) "" else about
+    fun visibleBio(isContact: Boolean = true): String =
+        if (!isVisibleFor(bioPrivacy, isContact)) "" else about
 
-    fun visiblePhotoBase64(): String =
-        if (photoPrivacy == PrivacyVisibility.NOBODY.raw) "" else photoBase64
+    fun visiblePhotoBase64(isContact: Boolean = true): String =
+        if (!isVisibleFor(photoPrivacy, isContact)) "" else photoBase64
+
+    fun canReceiveMessageFrom(isContact: Boolean): Boolean =
+        isVisibleFor(messagePermission, isContact)
 }
 
 fun formatLastActiveLabel(lastSeenMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
@@ -328,21 +337,6 @@ data class MediaChunk(
 
 @Keep
 @IgnoreExtraProperties
-data class StatusUpdate(
-    @DocumentId val id: String = "",
-    val authorId: String = "",
-    val authorName: String = "",
-    val authorAvatarColor: String = "#00A884",
-    val text: String = "",
-    val backgroundHex: String = "#075E54",
-    val viewerUids: List<String> = emptyList(),
-    val viewedByUids: List<String> = emptyList(),
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
-)
-
-@Keep
-@IgnoreExtraProperties
 data class CallSession(
     @DocumentId val id: String = "",
     val chatId: String = "",
@@ -473,23 +467,25 @@ object SupportedReactions {
     val PRIMARY = listOf(LIKE, LOVE, HAHA, WOW, SAD, ANGRY)
     val EXTRA = listOf("🙏", "🔥", "🎉", "👏", "🥰", "🤝", "💯", "✨", "😎", "🤔")
 
-    fun labelFor(emoji: String): String = when (emoji) {
-        LIKE -> "Like"
-        LOVE -> "Love"
-        HAHA -> "Haha"
-        WOW -> "Wow"
-        SAD -> "Sad"
-        ANGRY -> "Angry"
+    fun normalize(emoji: String): String = emoji.trim().replace("\uFE0F", "")
+
+    fun labelFor(emoji: String): String = when (normalize(emoji)) {
+        normalize(LIKE) -> "Like"
+        normalize(LOVE) -> "Love"
+        normalize(HAHA) -> "Haha"
+        normalize(WOW) -> "Wow"
+        normalize(SAD) -> "Sad"
+        normalize(ANGRY) -> "Angry"
         else -> "React"
     }
 
-    fun keyFor(emoji: String): String = when (emoji) {
-        LIKE -> "like"
-        LOVE -> "love"
-        HAHA -> "haha"
-        WOW -> "wow"
-        SAD -> "sad"
-        ANGRY -> "angry"
+    fun keyFor(emoji: String): String = when (normalize(emoji)) {
+        normalize(LIKE) -> "like"
+        normalize(LOVE) -> "love"
+        normalize(HAHA) -> "haha"
+        normalize(WOW) -> "wow"
+        normalize(SAD) -> "sad"
+        normalize(ANGRY) -> "angry"
         else -> "other"
     }
 }
@@ -512,6 +508,12 @@ data class ReactionSettings(
 ) {
     fun isEmojiEnabled(emoji: String): Boolean {
         if (!animationsEnabled) return false
+        val key = SupportedReactions.keyFor(emoji)
+        return enabledEmojis[key] ?: true
+    }
+
+    fun isEmojiSoundEnabled(emoji: String): Boolean {
+        if (!soundEnabled || soundVolume <= 0.01f) return false
         val key = SupportedReactions.keyFor(emoji)
         return enabledEmojis[key] ?: true
     }

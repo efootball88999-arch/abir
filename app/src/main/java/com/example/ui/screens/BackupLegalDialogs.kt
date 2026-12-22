@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -48,6 +49,22 @@ import com.example.settings.ReactionSettingsStore
 import com.example.ui.components.LiquidGlassDialog
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import com.example.data.AccountAuthProviderKind
 import org.json.JSONObject
 
 @Composable
@@ -246,7 +263,7 @@ fun AboutPipVoiceDialog(
                 Text("PipVoice Messaging App", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 Text("Version ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    text = "Modern, secure messaging with animated emoji reactions, My Status stories, real-time audio/video calling, live translation, and end-to-end encrypted Secret Chats.",
+                    text = "Modern, secure messaging with animated emoji reactions, real-time audio/video calling, live translation, and end-to-end encrypted Secret Chats.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -263,34 +280,115 @@ fun AboutPipVoiceDialog(
 @Composable
 fun DeleteAccountConfirmDialog(
     isDeleting: Boolean,
-    onConfirmDelete: () -> Unit,
+    reauthRequiredProvider: AccountAuthProviderKind? = null,
+    errorMessage: String? = null,
+    onConfirmDelete: (passwordForReauth: String?) -> Unit,
+    onVerifyWithGoogle: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var password by remember(reauthRequiredProvider) { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+
+    val dismissSafely = {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        onDismiss()
+    }
+
     LiquidGlassDialog(
-        onDismissRequest = { if (!isDeleting) onDismiss() },
+        onDismissRequest = { if (!isDeleting) dismissSafely() },
         icon = { Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-        title = { Text("Delete Account?", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error) },
-        text = {
+        title = {
             Text(
-                "This permanently deletes your PipVoice profile, public handle, contacts, sessions, blocked list, and preferences. This action cannot be undone.",
-                style = MaterialTheme.typography.bodySmall
+                text = if (reauthRequiredProvider != null) "Verify to Delete Account" else "Delete Account?",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.error
             )
         },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (reauthRequiredProvider == AccountAuthProviderKind.PASSWORD) {
+                        "For your security, please enter your account password to permanently delete your PipVoice account."
+                    } else if (reauthRequiredProvider == AccountAuthProviderKind.GOOGLE) {
+                        "For your security, please verify with your Google account to permanently delete your PipVoice account."
+                    } else {
+                        "This permanently deletes your PipVoice profile, public handle, contacts, sessions, blocked list, and preferences. This action cannot be undone."
+                    },
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (reauthRequiredProvider == AccountAuthProviderKind.PASSWORD) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("Account Password") },
+                        singleLine = true,
+                        enabled = !isDeleting,
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(
+                                    imageVector = if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (showPassword) "Hide password" else "Show password"
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("delete_account_password_input")
+                    )
+                }
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        },
         confirmButton = {
+            val isPasswordStep = reauthRequiredProvider == AccountAuthProviderKind.PASSWORD
+            val isGoogleStep = reauthRequiredProvider == AccountAuthProviderKind.GOOGLE
             Button(
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                enabled = !isDeleting,
-                onClick = onConfirmDelete
+                enabled = !isDeleting && (!isPasswordStep || password.isNotBlank()),
+                onClick = {
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                    if (isGoogleStep) {
+                        onVerifyWithGoogle()
+                    } else {
+                        onConfirmDelete(if (isPasswordStep) password else null)
+                    }
+                },
+                modifier = Modifier.testTag("delete_account_confirm_button")
             ) {
                 if (isDeleting) {
-                    CircularProgressIndicator(modifier = Modifier.padding(end = 6.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = MaterialTheme.colorScheme.onError,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                 }
-                Text(if (isDeleting) "Deleting..." else "Delete Permanently")
+                Text(
+                    when {
+                        isDeleting -> "Deleting..."
+                        isGoogleStep -> "Verify & Delete"
+                        isPasswordStep -> "Confirm & Delete"
+                        else -> "Delete Permanently"
+                    }
+                )
             }
         },
         dismissButton = {
             Row {
-                TextButton(enabled = !isDeleting, onClick = onDismiss) { Text("Cancel") }
+                TextButton(enabled = !isDeleting, onClick = dismissSafely) { Text("Cancel") }
             }
         }
     )

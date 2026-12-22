@@ -16,7 +16,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 private const val TAG = "OnDeviceMlKitTranslator"
-private const val MODEL_DOWNLOAD_TIMEOUT_MS = 28_000L
+private const val MODEL_DOWNLOAD_TIMEOUT_MS = 20_000L
 
 /**
  * Real, on-device Google ML Kit translator requiring zero API keys and zero App Check tokens.
@@ -65,10 +65,13 @@ object OnDeviceMlKitTranslator {
 
         return try {
             val tag = languageIdentifier.identifyLanguage(text).awaitResult()
-            if (tag == "und") {
-                if (targetCode == MlKitLang.ENGLISH) MlKitLang.BENGALI else MlKitLang.ENGLISH
-            } else {
-                toMlKitCode(tag) ?: if (targetCode == MlKitLang.ENGLISH) MlKitLang.BENGALI else MlKitLang.ENGLISH
+            val detected = if (tag == "und") null else toMlKitCode(tag)
+            when {
+                detected != null && detected != targetCode -> detected
+                // If Latin-only text is being translated INTO Bengali/Hindi/Arabic/Urdu, assume English source.
+                targetCode in setOf(MlKitLang.BENGALI, MlKitLang.HINDI, MlKitLang.ARABIC, MlKitLang.URDU) -> MlKitLang.ENGLISH
+                targetCode == MlKitLang.ENGLISH -> MlKitLang.BENGALI
+                else -> detected ?: MlKitLang.ENGLISH
             }
         } catch (t: Throwable) {
             Log.w(TAG, "Language identification fallback", t)

@@ -76,15 +76,16 @@ fun ReactionAnimationOverlay(
     }
     val sizeScale = settings.size.scale
 
-    val particles = remember(event.id, event.emoji) {
+    val normalizedEmoji = remember(event.emoji) { SupportedReactions.normalize(event.emoji) }
+    val particles = remember(event.id, normalizedEmoji) {
         val rng = Random(event.id)
-        val palette = when (event.emoji) {
-            SupportedReactions.LOVE -> listOf(Color(0xFFFF4D6D), Color(0xFFFF758F), Color(0xFFFFB3C1), Color(0xFFE11D48))
-            SupportedReactions.HAHA -> listOf(Color(0xFFFACC15), Color(0xFFF59E0B), Color(0xFFFEF08A), Color(0xFF38BDF8))
-            SupportedReactions.SAD -> listOf(Color(0xFF38BDF8), Color(0xFF0EA5E9), Color(0xFF60A5FA), Color(0xFF93C5FD))
-            SupportedReactions.ANGRY -> listOf(Color(0xFFEF4444), Color(0xFFF97316), Color(0xFFDC2626), Color(0xFFFACC15))
-            SupportedReactions.WOW -> listOf(Color(0xFFA855F7), Color(0xFF38BDF8), Color(0xFFFACC15), Color(0xFFEC4899))
-            SupportedReactions.LIKE -> listOf(Color(0xFF3B82F6), Color(0xFF22D3EE), Color(0xFF60A5FA), Color(0xFF10B981))
+        val palette = when (normalizedEmoji) {
+            SupportedReactions.normalize(SupportedReactions.LOVE) -> listOf(Color(0xFFFF4D6D), Color(0xFFFF758F), Color(0xFFFFB3C1), Color(0xFFE11D48))
+            SupportedReactions.normalize(SupportedReactions.HAHA) -> listOf(Color(0xFFFACC15), Color(0xFFF59E0B), Color(0xFFFEF08A), Color(0xFF38BDF8))
+            SupportedReactions.normalize(SupportedReactions.SAD) -> listOf(Color(0xFF38BDF8), Color(0xFF0EA5E9), Color(0xFF60A5FA), Color(0xFF93C5FD))
+            SupportedReactions.normalize(SupportedReactions.ANGRY) -> listOf(Color(0xFFEF4444), Color(0xFFF97316), Color(0xFFDC2626), Color(0xFFFACC15))
+            SupportedReactions.normalize(SupportedReactions.WOW) -> listOf(Color(0xFFA855F7), Color(0xFF38BDF8), Color(0xFFFACC15), Color(0xFFEC4899))
+            SupportedReactions.normalize(SupportedReactions.LIKE) -> listOf(Color(0xFF3B82F6), Color(0xFF22D3EE), Color(0xFF60A5FA), Color(0xFF10B981))
             else -> listOf(Color(0xFF6366F1), Color(0xFF14B8A6), Color(0xFFF59E0B), Color(0xFFEC4899))
         }
         List(22) { idx ->
@@ -117,36 +118,36 @@ fun ReactionAnimationOverlay(
     }
 
     // Distinct per-emoji transform choreography
-    val heroScale = when (event.emoji) {
-        SupportedReactions.LOVE -> (1f + 0.28f * sin(p * PI.toFloat() * 4f)) * sizeScale * (0.4f + 0.6f * fadeOut)
-        SupportedReactions.HAHA -> (1f + 0.18f * sin(p * PI.toFloat() * 8f)) * sizeScale
-        SupportedReactions.SAD -> (0.9f + 0.12f * (1f - p)) * sizeScale
-        SupportedReactions.ANGRY -> (1.08f + 0.22f * sin(p * PI.toFloat() * 10f)) * sizeScale
-        SupportedReactions.WOW -> (0.4f + 0.9f * sin((p * 1.4f).coerceAtMost(1f) * PI.toFloat() * 0.6f)) * sizeScale
-        SupportedReactions.LIKE -> (0.5f + 0.75f * (1f - (1f - p) * (1f - p))) * sizeScale
+    val heroScale = when (normalizedEmoji) {
+        SupportedReactions.normalize(SupportedReactions.LOVE) -> (1f + 0.28f * sin(p * PI.toFloat() * 4f)) * sizeScale * (0.4f + 0.6f * fadeOut)
+        SupportedReactions.normalize(SupportedReactions.HAHA) -> (1f + 0.18f * sin(p * PI.toFloat() * 8f)) * sizeScale
+        SupportedReactions.normalize(SupportedReactions.SAD) -> (0.9f + 0.12f * (1f - p)) * sizeScale
+        SupportedReactions.normalize(SupportedReactions.ANGRY) -> (1.08f + 0.22f * sin(p * PI.toFloat() * 10f)) * sizeScale
+        SupportedReactions.normalize(SupportedReactions.WOW) -> (0.4f + 0.9f * sin((p * 1.4f).coerceAtMost(1f) * PI.toFloat() * 0.6f)) * sizeScale
+        SupportedReactions.normalize(SupportedReactions.LIKE) -> (0.5f + 0.75f * (1f - (1f - p) * (1f - p))) * sizeScale
         else -> (0.6f + 0.55f * sin(p * PI.toFloat())) * sizeScale
     }.coerceAtLeast(0.1f)
 
-    val heroRotation = when (event.emoji) {
-        SupportedReactions.HAHA -> sin(p * PI.toFloat() * 10f) * 18f
-        SupportedReactions.ANGRY -> sin(p * PI.toFloat() * 18f) * 14f
-        SupportedReactions.SAD -> sin(p * PI.toFloat() * 3f) * 8f
-        SupportedReactions.LIKE -> -16f * sin(p * PI.toFloat() * 2f)
-        SupportedReactions.WOW -> sin(p * PI.toFloat() * 6f) * 6f
+    val heroRotation = when (normalizedEmoji) {
+        SupportedReactions.normalize(SupportedReactions.HAHA) -> sin(p * PI.toFloat() * 10f) * 18f
+        SupportedReactions.normalize(SupportedReactions.ANGRY) -> sin(p * PI.toFloat() * 18f) * 14f
+        SupportedReactions.normalize(SupportedReactions.SAD) -> sin(p * PI.toFloat() * 3f) * 8f
+        SupportedReactions.normalize(SupportedReactions.LIKE) -> -16f * sin(p * PI.toFloat() * 2f)
+        SupportedReactions.normalize(SupportedReactions.WOW) -> sin(p * PI.toFloat() * 6f) * 6f
         else -> 0f
     }
 
-    val heroOffsetX = when (event.emoji) {
-        SupportedReactions.ANGRY -> (sin(p * PI.toFloat() * 22f) * 20f).roundToInt()
+    val heroOffsetX = when (normalizedEmoji) {
+        SupportedReactions.normalize(SupportedReactions.ANGRY) -> (sin(p * PI.toFloat() * 22f) * 20f).roundToInt()
         else -> 0
     }
 
-    val heroOffsetY = when (event.emoji) {
-        SupportedReactions.LOVE -> (-110f * p * sizeScale).roundToInt()
-        SupportedReactions.HAHA -> (-40f * kotlin.math.abs(sin(p * PI.toFloat() * 5f)) * sizeScale).roundToInt()
-        SupportedReactions.SAD -> (95f * p * sizeScale).roundToInt()
-        SupportedReactions.LIKE -> (-85f * p * sizeScale).roundToInt()
-        SupportedReactions.WOW -> (-45f * sin(p * PI.toFloat()) * sizeScale).roundToInt()
+    val heroOffsetY = when (normalizedEmoji) {
+        SupportedReactions.normalize(SupportedReactions.LOVE) -> (-110f * p * sizeScale).roundToInt()
+        SupportedReactions.normalize(SupportedReactions.HAHA) -> (-40f * kotlin.math.abs(sin(p * PI.toFloat() * 5f)) * sizeScale).roundToInt()
+        SupportedReactions.normalize(SupportedReactions.SAD) -> (95f * p * sizeScale).roundToInt()
+        SupportedReactions.normalize(SupportedReactions.LIKE) -> (-85f * p * sizeScale).roundToInt()
+        SupportedReactions.normalize(SupportedReactions.WOW) -> (-45f * sin(p * PI.toFloat()) * sizeScale).roundToInt()
         else -> (-60f * p * sizeScale).roundToInt()
     }
 
@@ -170,21 +171,21 @@ fun ReactionAnimationOverlay(
             // Particles tailored per emoji physics
             particles.forEach { spec ->
                 val t = (p * spec.speedFactor).coerceIn(0f, 1f)
-                val pos = when (event.emoji) {
-                    SupportedReactions.SAD -> {
+                val pos = when (normalizedEmoji) {
+                    SupportedReactions.normalize(SupportedReactions.SAD) -> {
                         // Falling teardrops
                         val x = center.x + cos(spec.angleRad) * maxRadius * 0.55f * spec.radiusFactor
                         val y = center.y - maxRadius * 0.45f + (t * maxRadius * 1.4f)
                         Offset(x, y)
                     }
-                    SupportedReactions.LOVE -> {
+                    SupportedReactions.normalize(SupportedReactions.LOVE) -> {
                         // Rising drifting hearts/sparkles
                         val drift = sin(t * 6f + spec.phase) * 26f
                         val x = center.x + cos(spec.angleRad) * maxRadius * 0.65f * t + drift
                         val y = center.y + 40f - (t * maxRadius * 1.3f * spec.radiusFactor)
                         Offset(x, y)
                     }
-                    SupportedReactions.ANGRY -> {
+                    SupportedReactions.normalize(SupportedReactions.ANGRY) -> {
                         // Aggressive outward ember burst
                         val dist = maxRadius * t * spec.radiusFactor * 1.1f
                         val jitter = sin(t * 30f + spec.phase) * 8f

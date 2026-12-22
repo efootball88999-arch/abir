@@ -1,16 +1,22 @@
 package com.example.data
 
 import android.content.Context
+import android.util.Log
 import com.example.model.BlockedUserRecord
 import com.example.model.Chat
 import com.example.model.PrivacyVisibility
 import com.example.model.UserProfile
 import com.example.model.UserSession
 import com.example.settings.DeviceSessionManager
+import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
+import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -19,6 +25,22 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+
+private const val ACCOUNT_REPO_TAG = "BartaAccountRepo"
+private val VALID_FIRESTORE_ID = Regex("^[a-zA-Z0-9_\\-]{1,128}$")
+private const val RECENT_SIGN_IN_WINDOW_MS = 4 * 60 * 1000L
+
+enum class AccountAuthProviderKind {
+    PASSWORD,
+    GOOGLE,
+    OTHER
+}
+
+sealed interface DeleteAccountOutcome {
+    data object Deleted : DeleteAccountOutcome
+    data class ReauthRequired(val providerKind: AccountAuthProviderKind, val message: String) : DeleteAccountOutcome
+    data class Failed(val message: String) : DeleteAccountOutcome
+}
 
 /**
  * Handles Privacy sync, Device Sessions, Blocked/Restricted users, User Reports,
@@ -30,6 +52,22 @@ class BartaAccountRepository(
 ) {
     private fun requireUid(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Please sign in first.")
+
+    fun currentProviderKind(): AccountAuthProviderKind {
+        val user = auth.currentUser ?: return AccountAuthProviderKind.OTHER
+        val providers = user.providerData.map { it.providerId }
+        return when {
+            "password" in providers -> AccountAuthProviderKind.PASSWORD
+            "google.com" in providers -> AccountAuthProviderKind.GOOGLE
+            else -> AccountAuthProviderKind.OTHER
+        }
+    }
+
+    fun isRecentSignInLikelyValid(): Boolean {
+        val user = auth.currentUser ?: return false
+        val lastSignIn = user.metadata?.lastSignInTimestamp ?: return false
+        return (System.currentTimeMillis() - lastSignIn) in 0L..RECENT_SIGN_IN_WINDOW_MS
+    }
 
     suspend fun syncPrivacySettings(
         profile: UserProfile,
@@ -52,15 +90,19 @@ class BartaAccountRepository(
         )
         firestore.collection("users").document(uid).update(userPayload).await()
         if (profile.handle.isNotBlank()) {
-            val handlePayload = mapOf(
-                "lastSeenPrivacy" to lastSeen.raw,
-                "onlinePrivacy" to online.raw,
-                "photoPrivacy" to photo.raw,
-                "bioPrivacy" to bio.raw,
-                "messagePermission" to messagePermission.raw,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            firestore.collection("handles").document(profile.handle).update(handlePayload).await()
+            val handleRef = firestore.collection("handles").document(profile.handle)
+            val handleSnap = runCatching { handleRef.get().await() }.getOrNull()
+            if (handleSnap?.exists() == true) {
+                val handlePayload = mapOf(
+                    "lastSeenPrivacy" to lastSeen.raw,
+                    "onlinePrivacy" to online.raw,
+                    "photoPrivacy" to photo.raw,
+                    "bioPrivacy" to bio.raw,
+                    "messagePermission" to messagePermission.raw,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                handleRef.update(handlePayload).await()
+            }
         }
     }
 
@@ -94,8 +136,17 @@ class BartaAccountRepository(
                     snap.toObjects(UserSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.lastActiveAt?.toDate()?.time ?: 0L }
                 }
-                .catch { emit(emptyList()) }
+                .catch { e ->
+                    Log.w(ACCOUNT_REPO_TAG, "Failed to observe sessions", e)
+                    emit(emptyList())
+                }
         )
+    }
+
+    suspend fun refreshSessionsOnce(userId: String): Result<Unit> = runCatching {
+        val uid = requireUid()
+        check(uid == userId) { "Cross-user session refresh denied." }
+        firestore.collection("users").document(uid).collection("sessions").get(Source.SERVER).await()
     }
 
     suspend fun revokeSession(sessionId: String): Result<Unit> = runCatching {
@@ -125,8 +176,17 @@ class BartaAccountRepository(
                     snap.toObjects(BlockedUserRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.displayName.lowercase() }
                 }
-                .catch { emit(emptyList()) }
+                .catch { e ->
+                    Log.w(ACCOUNT_REPO_TAG, "Failed to observe blocked users", e)
+                    emit(emptyList())
+                }
         )
+    }
+
+    suspend fun refreshBlockedUsersOnce(userId: String): Result<Unit> = runCatching {
+        val uid = requireUid()
+        check(uid == userId) { "Cross-user blocked list refresh denied." }
+        firestore.collection("users").document(uid).collection("blocked").get(Source.SERVER).await()
     }
 
     suspend fun blockOrRestrictUser(
@@ -137,25 +197,41 @@ class BartaAccountRepository(
         restrictedOnly: Boolean
     ): Result<Unit> = runCatching {
         val uid = requireUid()
-        if (targetUid.isBlank() || targetUid == uid) throw IllegalArgumentException("Invalid user")
-        val ref = firestore.collection("users").document(uid).collection("blocked").document(targetUid)
-        val payload = mapOf(
+        val cleanTarget = targetUid.trim()
+        if (!VALID_FIRESTORE_ID.matches(cleanTarget) || cleanTarget == uid) {
+            throw IllegalArgumentException("Invalid user selected for blocking.")
+        }
+        val ref = firestore.collection("users").document(uid).collection("blocked").document(cleanTarget)
+        val existingSnap = runCatching { ref.get().await() }.getOrNull()
+        val payload = mutableMapOf<String, Any>(
             "ownerId" to uid,
-            "blockedUid" to targetUid,
-            "displayName" to displayName.ifBlank { "User" }.take(60),
-            "handle" to handle.take(40),
-            "avatarColorHex" to avatarColorHex.ifBlank { "#4F46E5" }.take(16),
+            "blockedUid" to cleanTarget,
+            "displayName" to displayName.trim().ifBlank { "User" }.take(60),
+            "handle" to handle.trim().removePrefix("@").take(40),
+            "avatarColorHex" to avatarColorHex.trim().ifBlank { "#4F46E5" }.take(16),
             "restricted" to restrictedOnly,
-            "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
-        ref.set(payload).await()
+        if (existingSnap?.exists() != true) {
+            payload["createdAt"] = FieldValue.serverTimestamp()
+        }
+        ref.set(payload, com.google.firebase.firestore.SetOptions.merge()).await()
+        Unit
+    }.onFailure { e ->
+        Log.e(ACCOUNT_REPO_TAG, "blockOrRestrictUser failed for $targetUid", e)
     }
 
     suspend fun unblockUser(targetUid: String): Result<Unit> = runCatching {
         val uid = requireUid()
-        firestore.collection("users").document(uid).collection("blocked").document(targetUid)
+        val cleanTarget = targetUid.trim()
+        if (!VALID_FIRESTORE_ID.matches(cleanTarget)) {
+            throw IllegalArgumentException("Invalid user ID.")
+        }
+        firestore.collection("users").document(uid).collection("blocked").document(cleanTarget)
             .delete().await()
+        Unit
+    }.onFailure { e ->
+        Log.e(ACCOUNT_REPO_TAG, "unblockUser failed for $targetUid", e)
     }
 
     suspend fun submitReport(
@@ -227,33 +303,118 @@ class BartaAccountRepository(
     }
 
     /**
-     * Permanently removes user-owned documents from Firestore and attempts to delete the Auth user.
-     * Note: Firebase Auth requires recent sign-in for delete(); if that throws, caller should prompt sign-in again.
+     * Re-authenticates if credentials are provided or required, then deletes all user-owned
+     * Firestore documents and permanently deletes the Firebase Auth account.
+     * Prevents wiping Firestore data before verifying recent authentication.
      */
-    suspend fun deleteMyAccount(handle: String): Result<Unit> {
-        return try {
-            val uid = requireUid()
+    suspend fun deleteMyAccount(
+        handle: String,
+        passwordForReauth: String? = null,
+        googleIdTokenForReauth: String? = null,
+        skipRecentCheck: Boolean = false
+    ): DeleteAccountOutcome {
+        val user = auth.currentUser
+            ?: return DeleteAccountOutcome.Failed("Please sign in first.")
+        val uid = user.uid
+        val providerKind = currentProviderKind()
+
+        try {
+            var didReauthNow = false
+            if (!passwordForReauth.isNullOrBlank()) {
+                val authEmail = user.email
+                    ?: return DeleteAccountOutcome.Failed("Account email is unavailable for verification.")
+                val credential = EmailAuthProvider.getCredential(authEmail, passwordForReauth)
+                user.reauthenticate(credential).await()
+                didReauthNow = true
+            } else if (!googleIdTokenForReauth.isNullOrBlank()) {
+                val credential = GoogleAuthProvider.getCredential(googleIdTokenForReauth, null)
+                user.reauthenticate(credential).await()
+                didReauthNow = true
+            } else if (!skipRecentCheck && !isRecentSignInLikelyValid()) {
+                return DeleteAccountOutcome.ReauthRequired(
+                    providerKind = providerKind,
+                    message = when (providerKind) {
+                        AccountAuthProviderKind.PASSWORD -> "For your security, please enter your password to delete your account."
+                        AccountAuthProviderKind.GOOGLE -> "For your security, please verify with Google before deleting your account."
+                        AccountAuthProviderKind.OTHER -> "Please sign out and sign back in, then try deleting your account again."
+                    }
+                )
+            }
+
+            // Delete user-owned Firestore documents first while auth token is still valid.
             val userDocRef = firestore.collection("users").document(uid)
-            // Delete subcollections owned by the user
             for (sub in listOf("contacts", "settings", "sessions", "blocked")) {
-                val snap = userDocRef.collection(sub).get().await()
-                for (doc in snap.documents) {
+                runCatching {
+                    val snap = userDocRef.collection(sub).get().await()
+                    for (doc in snap.documents) {
+                        runCatching { doc.reference.delete().await() }
+                    }
+                }
+            }
+
+            // Remove all handle docs owned by this user (safe even if passed handle is blank/stale).
+            runCatching {
+                val ownedHandles = firestore.collection("handles")
+                    .whereEqualTo("userId", uid)
+                    .get()
+                    .await()
+                for (doc in ownedHandles.documents) {
                     runCatching { doc.reference.delete().await() }
                 }
             }
             if (handle.isNotBlank()) {
-                runCatching { firestore.collection("handles").document(handle).delete().await() }
+                runCatching { firestore.collection("handles").document(handle.trim().lowercase()).delete().await() }
             }
-            userDocRef.delete().await()
-            val user = auth.currentUser
-            if (user != null) {
+
+            // Clean up personal self-chat and its messages.
+            val selfChatRef = firestore.collection("chats").document("self_$uid")
+            runCatching {
+                val selfMsgs = selfChatRef.collection("messages")
+                    .whereArrayContains("memberUids", uid)
+                    .get()
+                    .await()
+                for (msg in selfMsgs.documents) {
+                    runCatching { msg.reference.delete().await() }
+                }
+                selfChatRef.delete().await()
+            }
+
+            // Delete root profile doc.
+            runCatching { userDocRef.delete().await() }
+
+            // Finally delete the Firebase Auth account.
+            return try {
                 user.delete().await()
+                DeleteAccountOutcome.Deleted
+            } catch (e: FirebaseAuthRecentLoginRequiredException) {
+                DeleteAccountOutcome.ReauthRequired(
+                    providerKind = providerKind,
+                    message = if (didReauthNow) {
+                        "Verification expired. Please verify again to delete your account."
+                    } else {
+                        when (providerKind) {
+                            AccountAuthProviderKind.PASSWORD -> "For your security, please enter your password to delete your account."
+                            AccountAuthProviderKind.GOOGLE -> "For your security, please verify with Google before deleting your account."
+                            AccountAuthProviderKind.OTHER -> "Please sign in again and retry deleting your account."
+                        }
+                    }
+                )
             }
-            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
+        } catch (_: FirebaseAuthInvalidCredentialsException) {
+            return DeleteAccountOutcome.ReauthRequired(
+                providerKind = providerKind,
+                message = "Incorrect password. Please try again."
+            )
+        } catch (e: FirebaseAuthRecentLoginRequiredException) {
+            return DeleteAccountOutcome.ReauthRequired(
+                providerKind = providerKind,
+                message = "For your security, please verify your identity before deleting your account."
+            )
         } catch (e: Exception) {
-            Result.failure(e)
+            Log.e(ACCOUNT_REPO_TAG, "deleteMyAccount failed", e)
+            return DeleteAccountOutcome.Failed(e.localizedMessage ?: "Failed to delete account.")
         }
     }
 }

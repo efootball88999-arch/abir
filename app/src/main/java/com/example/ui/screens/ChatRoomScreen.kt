@@ -190,6 +190,8 @@ fun ChatRoomScreen(
     myDisplayName: String = "You",
     myAvatarColorHex: String = "#4F46E5",
     myPhotoBase64: String = "",
+    isPeerBlocked: Boolean = false,
+    onUnblockPeer: () -> Unit = {},
     onBack: () -> Unit,
     onOpenCall: (String) -> Unit,
     onOpenSecretChat: (String) -> Unit = {},
@@ -451,32 +453,38 @@ fun ChatRoomScreen(
 
     // Real-time reaction delta watcher: fires animation + sound ONLY for newly added/changed peer reactions
     // after the initial snapshot is seeded (never on initial load or recomposition).
-    val seenReactionsByMsgId = remember(currentUserId) { mutableMapOf<String, Map<String, String>>() }
-    var reactionsSeeded by remember(currentUserId) { mutableStateOf(false) }
-    LaunchedEffect(rawMessages, reactionSettings) {
+    val reactionChatKey = activeChatForFilter?.id ?: currentUserId
+    val seenReactionsByMsgId = remember(reactionChatKey) { mutableMapOf<String, Map<String, String>>() }
+    var reactionsSeeded by remember(reactionChatKey) { mutableStateOf(false) }
+    LaunchedEffect(rawMessages, reactionSettings, reactionChatKey) {
         if (rawMessages.isEmpty()) return@LaunchedEffect
         if (!reactionsSeeded) {
             rawMessages.forEach { m -> seenReactionsByMsgId[m.id] = m.effectiveReactions() }
             reactionsSeeded = true
             return@LaunchedEffect
         }
-        var newlyAddedEmoji: String? = null
+        val newlyAddedEmojis = mutableListOf<String>()
         rawMessages.forEach { m ->
             val currentMap = m.effectiveReactions()
             val prevMap = seenReactionsByMsgId[m.id].orEmpty()
             currentMap.forEach { (reactorUid, emoji) ->
-                if (reactorUid != currentUserId && prevMap[reactorUid] != emoji) {
-                    newlyAddedEmoji = emoji
+                if (reactorUid != currentUserId) {
+                    val prevEmoji = prevMap[reactorUid]
+                    if (prevEmoji == null || prevEmoji.replace("\uFE0F", "") != emoji.replace("\uFE0F", "")) {
+                        newlyAddedEmojis.add(emoji)
+                    }
                 }
             }
             seenReactionsByMsgId[m.id] = currentMap
         }
-        val burstEmoji = newlyAddedEmoji
+        val burstEmoji = newlyAddedEmojis.lastOrNull()
         if (burstEmoji != null) {
             if (reactionSettings.animationsEnabled && reactionSettings.isEmojiEnabled(burstEmoji)) {
                 activeReactionBurst = ReactionBurstEvent(emoji = burstEmoji)
             }
-            ReactionSoundEngine.playReactionSound(burstEmoji, reactionSettings)
+            if (reactionSettings.isEmojiSoundEnabled(burstEmoji)) {
+                ReactionSoundEngine.playReactionSound(burstEmoji, reactionSettings)
+            }
         }
     }
     val newestMessage = reversedMessages.firstOrNull()
@@ -597,7 +605,7 @@ fun ChatRoomScreen(
                         }
                     },
                     actions = {
-                        if (activeChat != null && activeChat.kind() != ChatKind.SELF) {
+                        if (activeChat != null && activeChat.kind() != ChatKind.SELF && !isPeerBlocked) {
                             IconButton(
                                 onClick = { viewModel.startCall(CallKind.VIDEO) },
                                 modifier = Modifier.testTag("chat_video_call_button")
@@ -1041,7 +1049,7 @@ fun ChatRoomScreen(
                 }
 
                 // AI Auto-Translate Quick Bar (above composer)
-                if (!isRecordingVoice) {
+                if (!isRecordingVoice && !isPeerBlocked) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1147,8 +1155,43 @@ fun ChatRoomScreen(
                     }
                 }
 
-                // Message Composer / Active Voice Recorder Row
-                if (isRecordingVoice) {
+                // Message Composer / Blocked Banner / Active Voice Recorder Row
+                if (isPeerBlocked) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("chat_blocked_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "You blocked this user. Unblock to send messages or call.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = onUnblockPeer,
+                                modifier = Modifier.testTag("chat_banner_unblock_button")
+                            ) {
+                                Text(
+                                    text = "Unblock",
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                } else if (isRecordingVoice) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

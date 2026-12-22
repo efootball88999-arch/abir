@@ -29,18 +29,26 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,16 +58,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -67,6 +81,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -80,7 +95,10 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.ai.configureAppCheck
+import com.example.auth.PendingRegistrationStore
+import com.example.auth.SavedAccountsStore
 import com.example.auth.authStateFlow
+import com.example.ui.components.AccountSwitcherSheet
 import com.example.data.BartaAccountRepository
 import com.example.data.BartaRepository
 import com.example.model.CallKind
@@ -99,13 +117,6 @@ import com.example.settings.ChatAlertAnimationStore
 import com.example.settings.ChatCustomizationStore
 import com.example.settings.PrivacySecurityStore
 import com.example.settings.ReactionSettingsStore
-import com.example.status.StatusItem
-import com.example.status.StatusMediaType
-import com.example.status.StatusRepository
-import com.example.status.StatusSettingsStore
-import com.example.ui.screens.FullScreenStatusViewerScreen
-import com.example.ui.screens.StatusCreatorScreen
-import com.example.ui.screens.StatusSettingsScreen
 import com.example.ui.components.BartaAvatar
 import com.example.ui.components.LiquidGlass
 import com.example.ui.components.LiquidGlassNotificationController
@@ -148,10 +159,12 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 private object BartaRoutes {
     const val HOME = "home"
@@ -168,9 +181,7 @@ private object BartaRoutes {
     const val DEVICES = "devices"
     const val CHAT_APPEARANCE = "chat_appearance"
     const val CHAT_APPEARANCE_CHAT = "chat_appearance/{chatId}"
-    const val STATUS_CREATOR = "status_creator"
-    const val STATUS_VIEWER = "status_viewer"
-    const val STATUS_SETTINGS = "status_settings"
+    const val ADD_ACCOUNT = "add_account"
 
     fun chatRoute(chatId: String, openSearch: Boolean = false): String = "chat/$chatId?search=$openSearch"
     fun chatInfoRoute(chatId: String): String = "chat_info/$chatId"
@@ -211,18 +222,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Must run before any Firebase AI Logic / ViewModel / Compose initialization.
-        configureAppCheck(this, intent)
+        val hasDebugTokenExtra = BuildConfig.DEBUG &&
+            !intent?.getStringExtra("FIREBASE_APPCHECK_DEBUG_TOKEN").isNullOrBlank()
+        if (hasDebugTokenExtra) {
+            // Keep injected debug token registration synchronous before any Firebase AI access.
+            configureAppCheck(this, intent)
+        }
         AppAppearanceStore.load(this)
         AppSettingsStore.load(this)
-        ChatCustomizationStore.load(this)
-        ChatAlertAnimationStore.load(this)
-        ReactionSettingsStore.load(this)
-        PrivacySecurityStore.load(this)
-        StatusSettingsStore.load(this)
-        PipNotificationHelper.ensureChannels(this)
-        PipNotificationHelper.cancelBackgroundNotification(this)
-        PipChatMonitorService.stop(this)
         if (intent?.hasExtra(PipNotificationHelper.EXTRA_OPEN_CALL_ID) == true) {
             setCallWindowFlags(true)
         }
@@ -230,6 +237,21 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val initialLang = AppSettingsStore.peekLanguageSync(this)
+        val appContext = applicationContext
+        val launchIntent = intent
+        lifecycleScope.launch(Dispatchers.IO) {
+            if (!hasDebugTokenExtra) {
+                configureAppCheck(appContext, launchIntent)
+            }
+            com.example.ai.ChatAiTranslator.init(appContext)
+            ChatCustomizationStore.load(appContext)
+            ChatAlertAnimationStore.load(appContext)
+            ReactionSettingsStore.load(appContext)
+            PrivacySecurityStore.load(appContext)
+            PipNotificationHelper.ensureChannels(appContext)
+            PipNotificationHelper.cancelBackgroundNotification(appContext)
+            PipChatMonitorService.stop(appContext)
+        }
         setContent {
             val appearance by AppAppearanceStore.settings.collectAsStateWithLifecycle()
             val appSettings by AppSettingsStore.settings.collectAsStateWithLifecycle()
@@ -242,12 +264,15 @@ class MainActivity : ComponentActivity() {
 
             var callRequiresSecure by remember { mutableStateOf(false) }
             val effectiveSecure = privacyConfig.screenshotProtectionEnabled || callRequiresSecure
+            var appliedSecureFlag by remember { mutableStateOf(false) }
 
             LaunchedEffect(effectiveSecure) {
-                if (effectiveSecure) {
+                if (effectiveSecure && !appliedSecureFlag) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                } else {
+                    appliedSecureFlag = true
+                } else if (!effectiveSecure && appliedSecureFlag) {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    appliedSecureFlag = false
                 }
             }
 
@@ -328,6 +353,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         AppForegroundTracker.isInForeground = false
+        try {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+            val token = currentFocus?.windowToken ?: window?.decorView?.takeIf { it.isAttachedToWindow }?.windowToken
+            if (token != null) {
+                imm?.hideSoftInputFromWindow(token, 0)
+            }
+            currentFocus?.clearFocus()
+        } catch (_: Exception) {
+        }
         super.onStop()
     }
 
@@ -424,8 +458,29 @@ fun BartaAppNavigation(
     onRequestVideoPip: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val user = currentUser
+    var previousUid by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        SavedAccountsStore.init(context)
+    }
+
+    LaunchedEffect(user?.uid) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        val nextUid = user?.uid
+        if (previousUid != null && previousUid != nextUid) {
+            SecretSessionManager.lockAll(context)
+            PipChatMonitorService.stop(context)
+            ActiveCallService.stop(context)
+            onUpdateActiveCallPipState(false, false)
+            onUpdateCallSecureProtection(false, null)
+        }
+        previousUid = nextUid
+    }
 
     if (user == null) {
         LaunchedEffect(Unit) {
@@ -435,7 +490,10 @@ fun BartaAppNavigation(
             onUpdateActiveCallPipState(false, false)
             onUpdateCallSecureProtection(false, null)
         }
-        AuthScreen(onAuthSuccess = {})
+        AuthScreen(onAuthSuccess = {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        })
     } else {
         key(user.uid) {
             AuthenticatedBartaApp(
@@ -502,6 +560,7 @@ private fun AuthenticatedBartaApp(
 
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifPermGranted) {
+            delay(500L)
             notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
@@ -521,29 +580,44 @@ private fun AuthenticatedBartaApp(
     val accountRepository = remember(dbInstance) {
         BartaAccountRepository(dbInstance, Firebase.auth)
     }
-    val statusRepository = remember(dbInstance) {
-        StatusRepository(dbInstance, Firebase.auth)
-    }
     val bartaRepository = remember(dbInstance) {
         BartaRepository(dbInstance)
     }
-    val contactsState by mainViewModel.contactsState.collectAsStateWithLifecycle()
-    val allContactsList = (contactsState as? UiState.Success)?.data.orEmpty()
-    val myRichStatuses by remember(uid, statusRepository) {
-        statusRepository.observeStatuses(uid)
-    }.collectAsStateWithLifecycle(initialValue = emptyList())
-    val myHighlights = remember(myRichStatuses, uid) {
-        myRichStatuses.filter { it.authorId == uid && it.isHighlighted }
-    }
-    var creatorInitialMode by remember { mutableStateOf(StatusMediaType.TEXT) }
-    var viewerStatuses by remember { mutableStateOf<List<StatusItem>>(emptyList()) }
-    var viewerStartIndex by remember { mutableStateOf(0) }
 
     LaunchedEffect(uid) {
         mainViewModel.ensureInitialized(user, selfTitle, selfWelcome)
         ReactionSettingsStore.syncFromRemote(context, dbInstance, uid)
+        PrivacySecurityStore.syncFromRemote(context, dbInstance, uid)
         accountRepository.upsertCurrentDeviceSession(context)
     }
+
+    LaunchedEffect(
+        currentProfile?.userId,
+        currentProfile?.displayName,
+        currentProfile?.handle,
+        currentProfile?.email,
+        currentProfile?.avatarColorHex,
+        currentProfile?.photoBase64
+    ) {
+        val readyUid = currentProfile?.userId.orEmpty()
+        if (readyUid == uid) {
+            PendingRegistrationStore.applyIfPresent(
+                firestore = dbInstance,
+                uid = uid,
+                repository = bartaRepository
+            )
+            val details = PendingRegistrationStore.loadAccountDetails(dbInstance, uid)
+            SavedAccountsStore.upsertAccount(
+                context = context,
+                user = user,
+                profile = currentProfile,
+                phoneOverride = details?.phoneNumber.orEmpty(),
+                emailOverride = details?.emailHint.orEmpty()
+            )
+        }
+    }
+
+    var showAccountSwitcher by remember { mutableStateOf(false) }
 
     LaunchedEffect(currentProfile?.handle, appSettings.showOnlineStatus, lifecycleOwner) {
         val handle = currentProfile?.handle.orEmpty()
@@ -593,6 +667,7 @@ private fun AuthenticatedBartaApp(
                 if (appSettings.notificationsEnabled && isIncomingFromOther && isNotViewingThisChat) {
                     val peerUid = chat.peerUidFor(uid)
                     val peerHandle = peerUid?.let { peerHandlesByUid[it] }
+                    val isContact = peerUid != null && peerUid in peerHandlesByUid
                     val title = chat.displayTitle(uid, selfTitle)
                     val preview = chat.lastMessageText.ifBlank { "New message" }
                     LiquidGlassNotificationController.showMessage(
@@ -600,7 +675,7 @@ private fun AuthenticatedBartaApp(
                         message = preview,
                         chatId = chat.id,
                         avatarColorHex = chat.displayColorHex(uid),
-                        avatarPhotoBase64 = peerHandle?.photoBase64.orEmpty(),
+                        avatarPhotoBase64 = peerHandle?.visiblePhotoBase64(isContact).orEmpty(),
                         isAccentAqua = false
                     )
                 }
@@ -723,6 +798,11 @@ private fun AuthenticatedBartaApp(
     }
 
     val privacyConfig by PrivacySecurityStore.config.collectAsStateWithLifecycle()
+    val requiresInitialTwoStepUnlock = rememberSaveable(uid) {
+        PrivacySecurityStore.config.value.twoStepEnabled &&
+            PrivacySecurityStore.config.value.twoStepPinHash.isNotBlank()
+    }
+    var twoStepUnlocked by rememberSaveable(uid) { mutableStateOf(false) }
     val isLiveVideoCall = activeCallIsLive && activeCallSession?.kind() == CallKind.VIDEO
     val callIsProtected = isLiveVideoCall && (
         privacyConfig.videoCallScreenshotProtectionEnabled ||
@@ -858,19 +938,7 @@ private fun AuthenticatedBartaApp(
                     onOpenChatAppearance = {
                         navController.navigate(BartaRoutes.CHAT_APPEARANCE)
                     },
-                    statusRepository = statusRepository,
-                    onOpenStatusCreator = { mode ->
-                        creatorInitialMode = mode
-                        navController.navigate(BartaRoutes.STATUS_CREATOR)
-                    },
-                    onOpenStatusViewer = { list, idx ->
-                        viewerStatuses = list
-                        viewerStartIndex = idx
-                        navController.navigate(BartaRoutes.STATUS_VIEWER)
-                    },
-                    onOpenStatusSettings = {
-                        navController.navigate(BartaRoutes.STATUS_SETTINGS)
-                    }
+                    onOpenAccountSwitcher = { showAccountSwitcher = true }
                 )
             }
 
@@ -902,17 +970,31 @@ private fun AuthenticatedBartaApp(
                 val chatMatch = forwardTargetChats.firstOrNull { it.id == chatId }
                 val peerUid = chatMatch?.peerUidFor(uid)
                 val peerHandle = peerUid?.let { peerHandlesByUid[it] }
+                val isContact = peerUid != null && peerUid in peerHandlesByUid
+                val blockedUsers by remember(uid) {
+                    accountRepository.observeBlockedUsers(uid)
+                }.collectAsStateWithLifecycle(initialValue = emptyList())
+                val isPeerBlocked = !peerUid.isNullOrBlank() && blockedUsers.any { it.blockedUid == peerUid && !it.restricted }
+                val chatScope = rememberCoroutineScope()
                 ChatRoomScreen(
                     currentUserId = uid,
                     viewModel = chatViewModel,
                     forwardTargetChats = forwardTargetChats,
-                    isPeerOnline = peerHandle?.isOnlineNow() == true,
-                    peerLastSeenMillis = peerHandle?.visibleLastSeenMillis() ?: 0L,
-                    peerPhotoBase64 = peerHandle?.visiblePhotoBase64().orEmpty(),
+                    isPeerOnline = peerHandle?.isOnlineNow(isContact = isContact) == true,
+                    peerLastSeenMillis = peerHandle?.visibleLastSeenMillis(isContact = isContact) ?: 0L,
+                    peerPhotoBase64 = peerHandle?.visiblePhotoBase64(isContact = isContact).orEmpty(),
                     peerHandlesByUid = peerHandlesByUid,
                     myDisplayName = currentProfile?.displayName?.ifBlank { user.displayName.orEmpty() }?.ifBlank { "You" } ?: "You",
                     myAvatarColorHex = currentProfile?.avatarColorHex.orEmpty().ifBlank { "#4F46E5" },
                     myPhotoBase64 = currentProfile?.photoBase64.orEmpty(),
+                    isPeerBlocked = isPeerBlocked,
+                    onUnblockPeer = {
+                        if (!peerUid.isNullOrBlank()) {
+                            chatScope.launch {
+                                accountRepository.unblockUser(peerUid)
+                            }
+                        }
+                    },
                     onBack = { navController.popBackStack() },
                     onOpenCall = openCall,
                     onOpenSecretChat = { secretChatId ->
@@ -1045,12 +1127,7 @@ private fun AuthenticatedBartaApp(
                 ProfileScreen(
                     viewModel = mainViewModel,
                     onBack = { navController.popBackStack() },
-                    highlightedStatuses = myHighlights,
-                    onOpenHighlight = { list, idx ->
-                        viewerStatuses = list
-                        viewerStartIndex = idx
-                        navController.navigate(BartaRoutes.STATUS_VIEWER)
-                    }
+                    onOpenAccountSwitcher = { showAccountSwitcher = true }
                 )
             }
 
@@ -1072,43 +1149,19 @@ private fun AuthenticatedBartaApp(
                     onOpenPrivacySecurity = { navController.navigate(BartaRoutes.PRIVACY_SECURITY) },
                     onOpenBlockedUsers = { navController.navigate(BartaRoutes.BLOCKED_USERS) },
                     onOpenDevices = { navController.navigate(BartaRoutes.DEVICES) },
-                    onOpenStatusSettings = { navController.navigate(BartaRoutes.STATUS_SETTINGS) }
+                    onOpenAccountSwitcher = { showAccountSwitcher = true }
                 )
             }
 
-            composable(BartaRoutes.STATUS_CREATOR) {
-                StatusCreatorScreen(
-                    myProfile = currentProfile,
-                    contacts = allContactsList,
-                    statusRepository = statusRepository,
-                    initialMode = creatorInitialMode,
-                    onBack = { navController.popBackStack() },
-                    onPosted = { navController.popBackStack() }
-                )
-            }
-
-            composable(BartaRoutes.STATUS_VIEWER) {
-                FullScreenStatusViewerScreen(
-                    currentUserId = uid,
-                    myProfile = currentProfile,
-                    statuses = viewerStatuses,
-                    initialIndex = viewerStartIndex,
-                    firestore = dbInstance,
-                    statusRepository = statusRepository,
-                    bartaRepository = bartaRepository,
-                    accountRepository = accountRepository,
-                    onDismiss = { navController.popBackStack() }
-                )
-            }
-
-            composable(BartaRoutes.STATUS_SETTINGS) {
-                StatusSettingsScreen(
-                    currentUserId = uid,
-                    myProfile = currentProfile,
-                    contacts = allContactsList,
-                    firestore = dbInstance,
-                    statusRepository = statusRepository,
-                    onBack = { navController.popBackStack() }
+            composable(BartaRoutes.ADD_ACCOUNT) {
+                AuthScreen(
+                    isAddAccountMode = true,
+                    onAuthSuccess = {
+                        navController.popBackStack(BartaRoutes.HOME, inclusive = false)
+                    },
+                    onCancelAddAccount = {
+                        navController.popBackStack()
+                    }
                 )
             }
 
@@ -1138,9 +1191,14 @@ private fun AuthenticatedBartaApp(
             }
 
             composable(BartaRoutes.BLOCKED_USERS) {
+                val contactsState by mainViewModel.contactsState.collectAsStateWithLifecycle()
+                val allContacts = (contactsState as? UiState.Success)?.data.orEmpty()
+                val repoForLookup = remember(dbInstance) { BartaRepository(dbInstance) }
                 BlockedContactsScreen(
                     currentUserId = uid,
                     accountRepository = accountRepository,
+                    allContacts = allContacts,
+                    onFindByHandle = { rawHandle -> repoForLookup.findUserByHandle(rawHandle) },
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -1171,17 +1229,30 @@ private fun AuthenticatedBartaApp(
                 val chatMatch = forwardTargetChats.firstOrNull { it.id == targetChatId }
                 val peerUid = chatMatch?.peerUidFor(uid)
                 val peerHandle = peerUid?.let { peerHandlesByUid[it] }
+                val isContact = peerUid != null && peerUid in peerHandlesByUid
                 val chatDisplayTitle = chatMatch?.displayTitle(uid, selfTitle).orEmpty()
                 ChatAppearanceScreen(
                     chatId = targetChatId,
                     chatTitle = chatDisplayTitle,
-                    peerPhotoBase64 = peerHandle?.photoBase64.orEmpty(),
+                    peerPhotoBase64 = peerHandle?.visiblePhotoBase64(isContact = isContact).orEmpty(),
                     myName = currentProfile?.displayName?.ifBlank { user.displayName.orEmpty() }?.ifBlank { "You" } ?: "You",
                     myColorHex = currentProfile?.avatarColorHex.orEmpty().ifBlank { "#4F46E5" },
                     myPhotoBase64 = currentProfile?.photoBase64.orEmpty(),
                     onBack = { navController.popBackStack() }
                 )
             }
+        }
+
+        if (showAccountSwitcher) {
+            AccountSwitcherSheet(
+                currentUserId = uid,
+                onDismiss = { showAccountSwitcher = false },
+                onAddAccount = {
+                    navController.navigate(BartaRoutes.ADD_ACCOUNT) {
+                        launchSingleTop = true
+                    }
+                }
+            )
         }
 
         // Keep CallScreen composed whenever a call is active so minimizing never drops media.
@@ -1193,6 +1264,7 @@ private fun AuthenticatedBartaApp(
                 isInPipMode = inPip,
                 isMinimized = isCallMinimized,
                 onMinimize = { isCallMinimized = true },
+                onExpand = { isCallMinimized = false },
                 onCallFinished = {
                     activeCallId = null
                     isCallMinimized = false
@@ -1201,9 +1273,14 @@ private fun AuthenticatedBartaApp(
             )
         }
 
-        // Draggable floating bar while talking and using other screens in the app.
+        // Draggable floating bar while on an Audio call and using other screens in the app.
+        // Video calls render a draggable floating mini video window directly inside CallScreen.
+        val showAudioMinimizedBanner = activeCallIsLive &&
+            isCallMinimized &&
+            !inPip &&
+            activeCallSession?.kind() != CallKind.VIDEO
         AnimatedVisibility(
-            visible = activeCallIsLive && isCallMinimized && !inPip,
+            visible = showAudioMinimizedBanner,
             enter = slideInVertically { -it },
             exit = slideOutVertically { -it },
             modifier = Modifier.align(Alignment.TopCenter)
@@ -1230,7 +1307,7 @@ private fun AuthenticatedBartaApp(
             exit = slideOutVertically { -it },
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = if (activeCallIsLive && isCallMinimized) 78.dp else 0.dp)
+                .padding(top = if (showAudioMinimizedBanner) 78.dp else 0.dp)
         ) {
             incomingCall?.let { call ->
                 IncomingCallOverlayBanner(
@@ -1249,7 +1326,7 @@ private fun AuthenticatedBartaApp(
         if (!inPip) {
             val topOffset = when {
                 showIncomingBanner -> 88.dp
-                activeCallIsLive && isCallMinimized -> 78.dp
+                showAudioMinimizedBanner -> 78.dp
                 else -> 0.dp
             }
             LiquidGlassNotificationHost(
@@ -1292,6 +1369,139 @@ private fun AuthenticatedBartaApp(
                     }
                 }
             )
+        }
+        val showTwoStepLock = requiresInitialTwoStepUnlock &&
+            privacyConfig.twoStepEnabled &&
+            privacyConfig.twoStepPinHash.isNotBlank() &&
+            !twoStepUnlocked &&
+            !inPip &&
+            !activeCallIsLive &&
+            incomingCall == null
+        if (showTwoStepLock) {
+            TwoStepUnlockOverlay(
+                isDark = isDarkTheme,
+                onUnlocked = { twoStepUnlocked = true }
+            )
+        }
+    }
+}
+
+@Composable
+private fun TwoStepUnlockOverlay(
+    isDark: Boolean,
+    onUnlocked: () -> Unit
+) {
+    var pinInput by rememberSaveable { mutableStateOf("") }
+    var pinError by rememberSaveable { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(enabled = true, onClick = {}),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = if (isDark) Color(0xFF0A0D18).copy(alpha = 0.94f) else Color(0xFFEEF2FF).copy(alpha = 0.96f),
+            modifier = Modifier.fillMaxSize()
+        ) {}
+        Column(
+            modifier = Modifier
+                .padding(24.dp)
+                .fillMaxWidth()
+                .widthIn(max = 360.dp)
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(28.dp),
+                    isDark = isDark,
+                    borderWidth = 1.4.dp,
+                    shadowElevation = 20.dp,
+                    causticColor = LiquidGlass.Aqua,
+                    iridescentBorder = true
+                )
+                .padding(horizontal = 24.dp, vertical = 28.dp)
+                .testTag("two_step_unlock_card"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(56.dp)
+                    .liquidGlassSurface(
+                        shape = CircleShape,
+                        isDark = isDark,
+                        borderWidth = 1.2.dp,
+                        shadowElevation = 8.dp,
+                        causticColor = LiquidGlass.Aqua,
+                        iridescentBorder = true
+                    )
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = "Two-Step Verification",
+                    tint = if (isDark) LiquidGlass.AquaSoft else LiquidGlass.AquaDeep,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+            Text(
+                text = "Two-Step Verification",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = if (isDark) Color.White else Color(0xFF111827),
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "Enter your security PIN to unlock PipVoice.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (isDark) Color.White.copy(alpha = 0.72f) else Color(0xFF4B5563),
+                textAlign = TextAlign.Center
+            )
+            OutlinedTextField(
+                value = pinInput,
+                onValueChange = { next ->
+                    if (next.length <= 8 && next.all { it.isDigit() }) {
+                        pinInput = next
+                        pinError = false
+                    }
+                },
+                label = { Text("Security PIN") },
+                singleLine = true,
+                isError = pinError,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                supportingText = if (pinError) {
+                    { Text("Incorrect PIN. Please try again.") }
+                } else null,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = LiquidGlass.Aqua,
+                    cursorColor = LiquidGlass.Aqua
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("two_step_unlock_input")
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Button(
+                onClick = {
+                    if (PrivacySecurityStore.verifyTwoStepPin(pinInput)) {
+                        pinError = false
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
+                        onUnlocked()
+                    } else {
+                        pinError = true
+                    }
+                },
+                enabled = pinInput.length >= 4,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("two_step_unlock_button")
+            ) {
+                Text("Unlock", fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }

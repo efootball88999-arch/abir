@@ -31,16 +31,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -57,6 +63,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -82,8 +89,15 @@ import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.auth.AccountRegistrationDetails
+import com.example.auth.PendingRegistrationStore
 import com.example.auth.signOutUser
 import com.example.media.MediaAttachmentHelper
+import com.google.firebase.firestore.FirebaseFirestore
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import com.example.model.UiState
 import com.example.ui.components.BartaAvatar
 import com.example.ui.components.LiquidGlassBackdrop
@@ -92,8 +106,6 @@ import com.example.ui.components.parseColorSafe
 import com.example.ui.theme.AppAccentStyle
 import com.example.ui.theme.AppAppearanceStore
 import com.example.ui.theme.AppThemeMode
-import com.example.status.StatusItem
-import com.example.status.StatusPalette
 import com.example.ui.theme.LocalBartaColors
 import com.example.viewmodel.MainEvent
 import com.example.viewmodel.MainViewModel
@@ -123,8 +135,7 @@ private val BIO_PRESETS = listOf(
 fun ProfileScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit,
-    highlightedStatuses: List<StatusItem> = emptyList(),
-    onOpenHighlight: (List<StatusItem>, Int) -> Unit = { _, _ -> }
+    onOpenAccountSwitcher: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -153,6 +164,41 @@ fun ProfileScreen(
     var isProcessingCover by remember { mutableStateOf(false) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var showQrDialog by remember { mutableStateOf(false) }
+
+    val firestoreDb = remember(context) {
+        FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+    }
+    var accountDetails by remember(profile?.userId) { mutableStateOf(AccountRegistrationDetails()) }
+    var firstNameInput by remember { mutableStateOf("") }
+    var lastNameInput by remember { mutableStateOf("") }
+    var phoneInput by remember { mutableStateOf("") }
+    var emailDetailInput by remember { mutableStateOf("") }
+    var dobInput by remember { mutableStateOf("") }
+    var genderInput by remember { mutableStateOf("") }
+    var showProfileDobPicker by remember { mutableStateOf(false) }
+
+    LaunchedEffect(profile?.userId, profile?.displayName, profile?.email) {
+        val uid = profile?.userId.orEmpty()
+        if (uid.isBlank()) return@LaunchedEffect
+        val loaded = PendingRegistrationStore.loadAccountDetails(firestoreDb, uid)
+        if (loaded != null) {
+            accountDetails = loaded
+            firstNameInput = loaded.firstName.ifBlank { profile?.displayName?.substringBefore(" ").orEmpty() }
+            lastNameInput = loaded.lastName.ifBlank { profile?.displayName?.substringAfter(" ", "").orEmpty() }
+            phoneInput = loaded.phoneNumber
+            emailDetailInput = loaded.emailHint.ifBlank { profile?.email.orEmpty() }
+            dobInput = loaded.dateOfBirth
+            genderInput = loaded.gender
+            if (aboutInput.isBlank() && loaded.about.isNotBlank()) {
+                aboutInput = loaded.about
+            }
+        } else {
+            val parts = profile?.displayName.orEmpty().trim().split(" ", limit = 2)
+            if (firstNameInput.isBlank()) firstNameInput = parts.firstOrNull().orEmpty()
+            if (lastNameInput.isBlank()) lastNameInput = parts.getOrNull(1).orEmpty()
+            if (emailDetailInput.isBlank()) emailDetailInput = profile?.email.orEmpty()
+        }
+    }
 
     val updatedMsg = stringResource(R.string.profile_updated_toast)
     val copiedMsg = stringResource(R.string.handle_copied_toast)
@@ -442,56 +488,6 @@ fun ProfileScreen(
                         }
                     }
 
-                    if (highlightedStatuses.isNotEmpty()) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "Status Highlights",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                highlightedStatuses.forEachIndexed { idx, st ->
-                                    val grad = StatusPalette.byId(st.gradientId)
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier
-                                            .clickable { onOpenHighlight(highlightedStatuses, idx) }
-                                            .testTag("profile_highlight_${st.id}")
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(62.dp)
-                                                .clip(CircleShape)
-                                                .background(Brush.linearGradient(listOf(grad.startColor, grad.endColor)))
-                                                .border(2.dp, Color.White, CircleShape),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = st.effectiveCaption().take(2).ifBlank { "★" },
-                                                color = Color.White,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                        Text(
-                                            text = st.effectiveCaption().take(10).ifBlank { st.typeEnum().label },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -756,26 +752,168 @@ fun ProfileScreen(
                         }
                     }
 
-                    if (!profile?.email.isNullOrBlank()) {
-                        OutlinedTextField(
-                            value = profile?.email.orEmpty(),
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text(stringResource(R.string.profile_email_label)) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                    // Auto-populated & editable Account Details from registration
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Person,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = stringResource(R.string.profile_account_details_section),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = firstNameInput,
+                                    onValueChange = { firstNameInput = it.take(30) },
+                                    label = { Text(stringResource(R.string.profile_first_name_label)) },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("profile_first_name_input")
+                                )
+                                OutlinedTextField(
+                                    value = lastNameInput,
+                                    onValueChange = { lastNameInput = it.take(30) },
+                                    label = { Text(stringResource(R.string.profile_last_name_label)) },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("profile_last_name_input")
+                                )
+                            }
+                            OutlinedTextField(
+                                value = phoneInput,
+                                onValueChange = { phoneInput = it.take(24) },
+                                label = { Text(stringResource(R.string.profile_phone_label)) },
+                                leadingIcon = { Icon(Icons.Filled.Phone, contentDescription = null) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("profile_phone_input")
+                            )
+                            OutlinedTextField(
+                                value = emailDetailInput,
+                                onValueChange = { emailDetailInput = it.trim().take(120) },
+                                label = { Text(stringResource(R.string.profile_email_label)) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("profile_email_input")
+                            )
+                            Surface(
+                                onClick = { showProfileDobPicker = true },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .testTag("profile_dob_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CalendarToday,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = stringResource(R.string.profile_dob_label),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = dobInput.ifBlank { stringResource(R.string.auth_dob_placeholder) },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = stringResource(R.string.profile_gender_label),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                GENDER_OPTIONS.forEach { option ->
+                                    FilterChip(
+                                        selected = genderInput == option,
+                                        onClick = { genderInput = option },
+                                        label = { Text(option) },
+                                        modifier = Modifier.testTag("profile_gender_${option.lowercase().replace(" ", "_")}")
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Button(
                         onClick = {
+                            val combinedName = nameInput.trim()
+                                .ifBlank { "${firstNameInput.trim()} ${lastNameInput.trim()}".trim() }
                             viewModel.updateProfile(
-                                name = nameInput,
+                                name = combinedName,
                                 about = aboutInput,
                                 successMsg = updatedMsg,
                                 avatarColorHex = selectedColorHex,
                                 photoBase64 = selectedPhotoBase64,
                                 coverPhotoBase64 = selectedCoverBase64
                             )
+                            val uid = profile?.userId.orEmpty()
+                            if (uid.isNotBlank()) {
+                                scope.launch {
+                                    PendingRegistrationStore.saveAccountDetails(
+                                        firestore = firestoreDb,
+                                        uid = uid,
+                                        details = accountDetails.copy(
+                                            firstName = firstNameInput.trim(),
+                                            lastName = lastNameInput.trim(),
+                                            fullName = combinedName,
+                                            phoneNumber = phoneInput.trim(),
+                                            emailHint = emailDetailInput.trim(),
+                                            dateOfBirth = dobInput.trim(),
+                                            gender = genderInput.trim(),
+                                            about = aboutInput.trim()
+                                        )
+                                    )
+                                }
+                            }
                         },
                         enabled = nameInput.trim().isNotBlank() && !isBusy && !isProcessingPhoto && !isProcessingCover,
                         modifier = Modifier
@@ -792,6 +930,23 @@ fun ProfileScreen(
                         } else {
                             Text(stringResource(R.string.profile_save_button))
                         }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    OutlinedButton(
+                        onClick = onOpenAccountSwitcher,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("profile_switch_account_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SwitchAccount,
+                            contentDescription = null
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text(text = "Switch / Add Account")
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
@@ -829,5 +984,35 @@ fun ProfileScreen(
             onCopied = { scope.launch { snackbarHostState.showSnackbar(copiedMsg) } },
             onDismiss = { showQrDialog = false }
         )
+    }
+
+    if (showProfileDobPicker) {
+        val datePickerState = rememberDatePickerState()
+        DatePickerDialog(
+            onDismissRequest = { showProfileDobPicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val ms = datePickerState.selectedDateMillis
+                        if (ms != null) {
+                            val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                                timeZone = TimeZone.getTimeZone("UTC")
+                            }
+                            dobInput = fmt.format(Date(ms))
+                        }
+                        showProfileDobPicker = false
+                    }
+                ) {
+                    Text(stringResource(R.string.save_button))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showProfileDobPicker = false }) {
+                    Text(stringResource(R.string.cancel_button))
+                }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
     }
 }

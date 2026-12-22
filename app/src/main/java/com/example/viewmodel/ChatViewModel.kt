@@ -141,6 +141,15 @@ class ChatViewModel(
         val wasBlank = _draftText.value.isBlank()
         _draftText.value = text
         val profile = (profileState.value as? UiState.Success)?.data ?: return
+        val typingAllowed = com.example.settings.AppSettingsStore.settings.value.typingIndicatorEnabled
+        if (!typingAllowed) {
+            if (!wasBlank) {
+                viewModelScope.launch {
+                    repository.updateTypingStatus(chatId, profile, isTyping = false)
+                }
+            }
+            return
+        }
         val now = System.currentTimeMillis()
         if (text.isNotBlank() && (wasBlank || now - lastTypingSentAtMs > 4000L)) {
             lastTypingSentAtMs = now
@@ -727,6 +736,7 @@ class ChatViewModel(
     private val inFlightReadIds = mutableSetOf<String>()
 
     private fun markUnreadMessages(messages: List<ChatMessage>) {
+        if (!com.example.settings.AppSettingsStore.settings.value.readReceiptsEnabled) return
         val unread = messages.filter { msg ->
             !msg.deleted &&
                 msg.messageType != "system" &&

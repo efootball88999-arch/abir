@@ -1,5 +1,7 @@
 package com.example.ai
 
+import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import android.util.LruCache
 import com.example.settings.ChatTranslateLanguage
@@ -22,10 +24,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 private const val TAG = "ChatAiTranslator"
-private const val PRIMARY_TIMEOUT_MS = 6_000L
-private const val FALLBACK_TIMEOUT_MS = 12_000L
-private const val MAX_CACHE_ENTRIES = 300
-private const val APP_CHECK_BYPASS_MS = 15 * 60 * 1000L
+private const val PRIMARY_TIMEOUT_MS = 4_000L
+private const val FALLBACK_TIMEOUT_MS = 6_000L
+private const val MAX_CACHE_ENTRIES = 400
+private const val APP_CHECK_BYPASS_MS = 60 * 60 * 1000L
+private const val PREFS_NAME = "pip_ai_translate_prefs"
+private const val KEY_BYPASS_UNTIL_MS = "app_check_bypass_until_ms"
 
 private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -44,15 +48,33 @@ private val TRANSIENT_PHRASES = listOf(
 /**
  * Fast multi-language chat translator combining Firebase AI Logic (Gemini)
  * with automatic real on-device Google ML Kit Translation fallback.
- * Guarantees accurate translation without ever exposing App Check token errors
- * on reinstalled or sideloaded APKs.
+ * Persists an App Check rejection cooldown across app restarts so reinstalled
+ * or sideloaded APKs on any phone translate in seconds with zero token errors.
  */
 object ChatAiTranslator {
 
     private val cache = object : LruCache<String, String>(MAX_CACHE_ENTRIES) {}
 
     @Volatile
+    private var prefs: SharedPreferences? = null
+
+    @Volatile
     private var appCheckBypassUntilMs: Long = 0L
+
+    fun init(context: Context) {
+        val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs = sp
+        appCheckBypassUntilMs = sp.getLong(KEY_BYPASS_UNTIL_MS, 0L)
+    }
+
+    fun isCloudBypassed(): Boolean = System.currentTimeMillis() < appCheckBypassUntilMs
+
+    fun markAppCheckRejected(source: String = TAG) {
+        val until = System.currentTimeMillis() + APP_CHECK_BYPASS_MS
+        appCheckBypassUntilMs = until
+        prefs?.edit()?.putLong(KEY_BYPASS_UNTIL_MS, until)?.apply()
+        Log.w(source, "Cloud AI App Check rejected (${appCheckDiagnosticSummary()}); bypassing cloud for 60m and using on-device ML Kit.")
+    }
 
     private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
@@ -65,9 +87,10 @@ object ChatAiTranslator {
             },
             systemInstruction = content {
                 text(
-                    "Fast chat translator. Auto-detect input language (including Banglish/romanized text). " +
-                        "Translate naturally into the target language keeping emojis, names, links, and numbers. " +
-                        "Output ONLY the translated text."
+                    "You are a strict chat translator. The user prompt specifies the exact TARGET language to translate into. " +
+                        "Auto-detect the source language of the text (including Bengali script, English, or Banglish/romanized Bengali). " +
+                        "ALWAYS translate the text INTO the specified TARGET language. NEVER invert the direction and NEVER treat the target language label as the source language. " +
+                        "Preserve emojis, names, links, and numbers. Output ONLY the final translated text with no quotes, labels, or explanations."
                 )
             }
         )
@@ -83,7 +106,7 @@ object ChatAiTranslator {
     suspend fun warmUp() {
         withContext(Dispatchers.IO) {
             try {
-                if (System.currentTimeMillis() >= appCheckBypassUntilMs) {
+                if (!isCloudBypassed()) {
                     primaryModel
                 }
             } catch (e: Exception) {
@@ -100,7 +123,9 @@ object ChatAiTranslator {
             "appcheck" in msg ||
             "attestation" in msg ||
             "recaptcha" in msg ||
-            ("403" in msg && "token" in msg)
+            "invalid token" in msg ||
+            ("403" in msg && "token" in msg) ||
+            "unauthenticated" in msg
     }
 
     private fun isTransientFailure(e: Exception): Boolean {
@@ -112,6 +137,47 @@ object ChatAiTranslator {
                 TRANSIENT_PHRASES.any { it in msg }
         }
         return false
+    }
+
+    private fun cleanOutput(raw: String): String {
+        var trimmed = raw.trim()
+        // Strip accidental quotes or markdown wrappers returned by small models.
+        if (trimmed.length >= 2 &&
+            ((trimmed.first() == '"' && trimmed.last() == '"') ||
+                (trimmed.first() == '“' && trimmed.last() == '”'))
+        ) {
+            trimmed = trimmed.substring(1, trimmed.length - 1).trim()
+        }
+        // Strip accidental leading "Translation:" or "<Language>:" prefix echoed by the model.
+        trimmed = trimmed.replace(Regex("^(?:translation|translated text|output)\\s*:\\s*", RegexOption.IGNORE_CASE), "").trim()
+        return trimmed
+    }
+
+    private fun isOutputInWrongScript(source: String, output: String, targetLang: ChatTranslateLanguage): Boolean {
+        val sourceLetters = source.filter { it.isLetter() }
+        val outputLetters = output.filter { it.isLetter() }
+        if (outputLetters.isEmpty()) return false
+        val srcBengali = sourceLetters.count { it in '\u0980'..'\u09FF' }
+        val outBengali = outputLetters.count { it in '\u0980'..'\u09FF' }
+        val outLatin = outputLetters.count { it in 'A'..'Z' || it in 'a'..'z' }
+        val outArabic = outputLetters.count { it in '\u0600'..'\u06FF' }
+        val outDevanagari = outputLetters.count { it in '\u0900'..'\u097F' }
+
+        return when (targetLang) {
+            ChatTranslateLanguage.EN -> {
+                // If input had Bengali/Arabic/Devanagari and output is still mostly non-Latin, cloud inverted or echoed it.
+                (srcBengali > 0 && outBengali >= outLatin) ||
+                    (sourceLetters.any { it in '\u0600'..'\u06FF' } && outArabic >= outLatin) ||
+                    (sourceLetters.any { it in '\u0900'..'\u097F' } && outDevanagari >= outLatin)
+            }
+            ChatTranslateLanguage.BN -> {
+                // When targeting Bengali, output must contain Bengali characters (not stay in English).
+                outBengali == 0 && outLatin > 0
+            }
+            ChatTranslateLanguage.HI -> outDevanagari == 0 && outLatin > 0
+            ChatTranslateLanguage.AR, ChatTranslateLanguage.UR -> outArabic == 0 && outLatin > 0
+            else -> false
+        }
     }
 
     suspend fun translateForChat(
@@ -129,41 +195,57 @@ object ChatAiTranslator {
         }
 
         // Fast path: repeated phrase cache (<1ms).
-        val cacheKey = "${targetLang.code}|$cleaned"
+        val cacheKey = "v2|${targetLang.code}|$cleaned"
         synchronized(cache) {
             cache.get(cacheKey)?.let { return Result.success(it) }
         }
 
         return withContext(Dispatchers.IO) {
-            val shouldTryCloud = System.currentTimeMillis() >= appCheckBypassUntilMs
-            if (shouldTryCloud) {
-                val prompt = "${targetLang.englishName}: $cleaned"
+            val hasBengaliScript = cleaned.any { it in '\u0980'..'\u09FF' }
+            val explicitSourceHint = when {
+                hasBengaliScript && targetLang != ChatTranslateLanguage.BN -> "from Bengali "
+                cleaned.any { it in '\u0900'..'\u097F' } && targetLang != ChatTranslateLanguage.HI -> "from Hindi "
+                cleaned.any { it in '\u0600'..'\u06FF' } && targetLang != ChatTranslateLanguage.AR && targetLang != ChatTranslateLanguage.UR -> "from Arabic "
+                else -> ""
+            }
+            if (!isCloudBypassed()) {
+                val prompt = "Translate the text inside the triple quotes ${explicitSourceHint}INTO ${targetLang.englishName} (${targetLang.nativeLabel}). " +
+                    "Output ONLY the ${targetLang.englishName} translation.\n\"\"\"$cleaned\"\"\""
                 try {
-                    val translated = runTranslation(prompt)
-                    if (translated.isNotBlank()) {
+                    val translated = cleanOutput(runTranslation(prompt))
+                    if (translated.isNotBlank() && !isOutputInWrongScript(cleaned, translated, targetLang)) {
                         synchronized(cache) { cache.put(cacheKey, translated) }
                         return@withContext Result.success(translated)
+                    } else if (translated.isNotBlank()) {
+                        Log.w(TAG, "Cloud returned wrong script for target=${targetLang.code}; retrying with on-device ML Kit.")
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     if (isAppCheckError(e)) {
-                        // Bypass failing App Check calls for 15 minutes so translations stay instant.
-                        appCheckBypassUntilMs = System.currentTimeMillis() + APP_CHECK_BYPASS_MS
-                        Log.w(TAG, "Cloud AI App Check rejected (${appCheckDiagnosticSummary()}); switching seamlessly to on-device ML Kit.")
+                        markAppCheckRejected(TAG)
                     } else {
                         Log.w(TAG, "Cloud translation failed; switching to on-device ML Kit.", e)
                     }
                 }
             }
 
-            // Seamless real on-device ML Kit translation (never leaks App Check errors).
+            // Seamless real on-device ML Kit translation (zero token or App Check errors).
+            val explicitSourceCode = when {
+                hasBengaliScript && targetLang != ChatTranslateLanguage.BN -> "bn"
+                cleaned.any { it in '\u0900'..'\u097F' } && targetLang != ChatTranslateLanguage.HI -> "hi"
+                cleaned.any { it in '\u0600'..'\u06FF' } && targetLang != ChatTranslateLanguage.AR && targetLang != ChatTranslateLanguage.UR -> "ar"
+                else -> null
+            }
             val localResult = OnDeviceMlKitTranslator.translate(
                 text = cleaned,
-                targetLangCode = targetLang.code
+                targetLangCode = targetLang.code,
+                sourceLangCode = explicitSourceCode
             )
             localResult.onSuccess { translated ->
-                synchronized(cache) { cache.put(cacheKey, translated) }
+                if (!isOutputInWrongScript(cleaned, translated, targetLang)) {
+                    synchronized(cache) { cache.put(cacheKey, translated) }
+                }
             }
             localResult
         }
@@ -192,7 +274,7 @@ object ChatAiTranslator {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isTransientFailure(e)) throw e
+            if (isAppCheckError(e) || !isTransientFailure(e)) throw e
             Log.w(TAG, "Primary translator hit transient error; trying secondary", e)
         }
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }

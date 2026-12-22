@@ -86,8 +86,10 @@ fun PrivacySecurityScreen(
 
     var pickingField by remember { mutableStateOf<String?>(null) }
     var showPinSetupDialog by remember { mutableStateOf(false) }
+    var showPinDisableDialog by remember { mutableStateOf(false) }
     var pinDraft by remember { mutableStateOf("") }
     var pinConfirm by remember { mutableStateOf("") }
+    var pinDisableError by remember { mutableStateOf<String?>(null) }
     var pendingSecurityConfirm by remember { mutableStateOf<Triple<String, String, () -> Unit>?>(null) }
 
     fun savePrivacy(transform: (PrivacySecurityConfig) -> PrivacySecurityConfig) {
@@ -266,6 +268,10 @@ fun PrivacySecurityScreen(
                                         pinDraft = ""
                                         pinConfirm = ""
                                         showPinSetupDialog = true
+                                    } else if (privacy.twoStepPinHash.isNotBlank()) {
+                                        pinDraft = ""
+                                        pinDisableError = null
+                                        showPinDisableDialog = true
                                     } else {
                                         savePrivacy { it.copy(twoStepEnabled = false, twoStepPinHash = "") }
                                         scope.launch { snackbarHostState.showSnackbar("Two-Step Verification disabled") }
@@ -313,7 +319,12 @@ fun PrivacySecurityScreen(
                 savePrivacy { c ->
                     when (field) {
                         "lastSeen" -> c.copy(lastSeenPrivacy = chosen)
-                        "online" -> c.copy(onlinePrivacy = chosen)
+                        "online" -> {
+                            AppSettingsStore.update(context) {
+                                it.copy(showOnlineStatus = chosen != PrivacyVisibility.NOBODY)
+                            }
+                            c.copy(onlinePrivacy = chosen)
+                        }
                         "photo" -> c.copy(photoPrivacy = chosen)
                         "bio" -> c.copy(bioPrivacy = chosen)
                         else -> c.copy(messagePermission = chosen)
@@ -381,6 +392,51 @@ fun PrivacySecurityScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingSecurityConfirm = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showPinDisableDialog) {
+        LiquidGlassDialog(
+            onDismissRequest = { showPinDisableDialog = false },
+            icon = { Icon(Icons.Filled.Lock, contentDescription = null, tint = LiquidGlass.Violet) },
+            title = { Text("Disable Two-Step Verification", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Enter your current PIN to turn off Two-Step Verification.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = pinDraft,
+                        onValueChange = {
+                            if (it.length <= 6 && it.all(Char::isDigit)) {
+                                pinDraft = it
+                                pinDisableError = null
+                            }
+                        },
+                        label = { Text("Current PIN") },
+                        isError = pinDisableError != null,
+                        supportingText = pinDisableError?.let { msg -> { Text(msg) } },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = pinDraft.length in 4..6,
+                    onClick = {
+                        if (PrivacySecurityStore.verifyTwoStepPin(pinDraft)) {
+                            showPinDisableDialog = false
+                            savePrivacy { it.copy(twoStepEnabled = false, twoStepPinHash = "") }
+                            scope.launch { snackbarHostState.showSnackbar("Two-Step Verification disabled") }
+                        } else {
+                            pinDisableError = "Incorrect PIN. Please try again."
+                        }
+                    }
+                ) { Text("Disable") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPinDisableDialog = false }) { Text("Cancel") }
             }
         )
     }

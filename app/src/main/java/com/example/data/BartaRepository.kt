@@ -12,7 +12,6 @@ import com.example.model.Chat
 import com.example.model.ChatKind
 import com.example.model.ChatMessage
 import com.example.model.Contact
-import com.example.model.StatusUpdate
 import com.example.model.UserHandle
 import com.example.model.UserProfile
 import com.google.firebase.Firebase
@@ -166,22 +165,6 @@ class BartaRepository(
         )
     }
 
-    fun observeStatuses(userId: String): Flow<List<StatusUpdate>> = flow {
-        val uid = requireUserId()
-        check(uid == userId) { "Cross-user status observation is not allowed." }
-        val path = "statuses"
-        emitAll(
-            db.collection("statuses")
-                .whereArrayContains("viewerUids", uid)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(StatusUpdate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-                }
-                .logFirestoreErrors(uid, OperationType.LIST, path)
-        )
-    }
-
     fun observeCalls(userId: String): Flow<List<CallSession>> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Cross-user call observation is not allowed." }
@@ -251,9 +234,12 @@ class BartaRepository(
                 }
                 parsed
             } else {
+                val safeEmail = firebaseUser.email
+                    ?.takeUnless { com.example.auth.PhonePasswordAuthHelper.isSyntheticPhoneEmail(it) }
+                    ?.take(120)
                 val rawName = firebaseUser.displayName?.trim().orEmpty()
-                    .ifBlank { firebaseUser.email?.substringBefore("@").orEmpty() }
-                    .ifBlank { "PipChat User" }
+                    .ifBlank { safeEmail?.substringBefore("@").orEmpty() }
+                    .ifBlank { "PipVoice User" }
                     .take(60)
                 val baseHandle = rawName.lowercase()
                     .replace(Regex("[^a-z0-9]"), "_")
@@ -267,12 +253,12 @@ class BartaRepository(
                 }
                 val palette = listOf("#4F46E5", "#00B8B0", "#7C3AED", "#D93678", "#2563EB", "#0EA5E9")
                 val avatarColor = palette[(uid.hashCode().ushr(1)) % palette.size]
-                val defaultAbout = "Hey there! I'm using PipChat."
+                val defaultAbout = "Hey there! I'm using PipVoice."
 
                 val profilePayload = mapOf(
                     "userId" to uid,
                     "displayName" to rawName,
-                    "email" to firebaseUser.email?.take(120),
+                    "email" to safeEmail,
                     "handle" to handle,
                     "about" to defaultAbout,
                     "avatarColorHex" to avatarColor,
@@ -454,7 +440,18 @@ class BartaRepository(
 
         return try {
             val existing = chatRef.get().await()
+            val contactRef = db.collection("users").document(uid).collection("contacts").document(target.userId)
+            val contactSnap = contactRef.get().await()
             if (!existing.exists()) {
+                val isContact = contactSnap.exists()
+                if (!target.canReceiveMessageFrom(isContact)) {
+                    val reason = if (target.messagePermission == com.example.model.PrivacyVisibility.NOBODY.raw) {
+                        "This user is not accepting new messages."
+                    } else {
+                        "This user only accepts messages from their contacts."
+                    }
+                    return Result.failure(IllegalStateException(reason))
+                }
                 val payload = mapOf(
                     "chatType" to ChatKind.DIRECT.raw,
                     "title" to target.displayName.ifBlank { selfTitle }.take(80),
@@ -478,8 +475,6 @@ class BartaRepository(
             }
 
             // Ensure target is also saved in user's contacts
-            val contactRef = db.collection("users").document(uid).collection("contacts").document(target.userId)
-            val contactSnap = contactRef.get().await()
             if (!contactSnap.exists()) {
                 val contactPayload = mapOf(
                     "ownerId" to uid,
@@ -577,6 +572,9 @@ class BartaRepository(
         val msgRef = chatRef.collection("messages").document()
         return try {
             val uid = requireUserId()
+            if (isDirectPeerBlockedByMe(uid, chat)) {
+                return Result.failure(IllegalStateException("You blocked this user. Unblock them to send messages."))
+            }
             val senderName = senderProfile.displayName.ifBlank { "User" }.take(60)
             val msgPayload = mapOf(
                 "chatId" to chat.id,
@@ -763,24 +761,34 @@ class BartaRepository(
         val msgRef = db.collection("chats").document(chatId).collection("messages").document(message.id)
         return try {
             val uid = requireUserId()
-            val nextMap = message.reactions.toMutableMap()
-            val currentMine = message.myReactionFor(uid)
-            val nextReactionForLegacy: String
-            if (currentMine == emoji) {
-                nextMap.remove(uid)
-                nextReactionForLegacy = nextMap.values.firstOrNull().orEmpty()
-            } else {
-                val safeEmoji = emoji.take(16)
-                nextMap[uid] = safeEmoji
-                nextReactionForLegacy = safeEmoji
-            }
-            msgRef.update(
-                mapOf(
-                    "reaction" to nextReactionForLegacy.take(16),
-                    "reactions" to nextMap,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val safeEmoji = emoji.trim().take(16)
+            db.runTransaction { tx ->
+                val snap = tx.get(msgRef)
+                val existingRaw = snap.get("reactions") as? Map<*, *>
+                val nextMap = mutableMapOf<String, String>()
+                existingRaw?.forEach { (k, v) ->
+                    if (k is String && v is String && v.isNotBlank()) {
+                        nextMap[k] = v
+                    }
+                }
+                val currentMine = nextMap[uid].orEmpty()
+                val nextReactionForLegacy: String
+                if (currentMine == safeEmoji || (currentMine.replace("\uFE0F", "") == safeEmoji.replace("\uFE0F", "") && currentMine.isNotEmpty())) {
+                    nextMap.remove(uid)
+                    nextReactionForLegacy = nextMap.values.firstOrNull().orEmpty()
+                } else {
+                    nextMap[uid] = safeEmoji
+                    nextReactionForLegacy = safeEmoji
+                }
+                tx.update(
+                    msgRef,
+                    mapOf(
+                        "reaction" to nextReactionForLegacy.take(16),
+                        "reactions" to nextMap,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            ).await()
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1468,79 +1476,6 @@ class BartaRepository(
         }
     }
 
-    suspend fun postStatus(
-        myProfile: UserProfile,
-        contacts: List<Contact>,
-        rawText: String,
-        backgroundHex: String
-    ): Result<Unit> {
-        val cleanText = rawText.trim().take(300)
-        if (cleanText.isBlank()) {
-            return Result.failure(IllegalArgumentException("Write a status update"))
-        }
-        val statusRef = db.collection("statuses").document()
-        return try {
-            val uid = requireUserId()
-            val viewers = (listOf(uid) + contacts.map { it.contactUid })
-                .filter { it.isNotBlank() }
-                .distinct()
-                .take(20)
-            val payload = mapOf(
-                "authorId" to uid,
-                "authorName" to myProfile.displayName.ifBlank { "Me" }.take(60),
-                "authorAvatarColor" to myProfile.avatarColorHex.ifBlank { "#00A884" }.take(16),
-                "text" to cleanText,
-                "backgroundHex" to backgroundHex.take(16),
-                "viewerUids" to viewers,
-                "viewedByUids" to listOf(uid),
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            statusRef.set(payload).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, statusRef.path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun markStatusViewed(status: StatusUpdate): Result<Unit> {
-        val statusRef = db.collection("statuses").document(status.id)
-        return try {
-            val uid = requireUserId()
-            if (uid in status.viewedByUids) return Result.success(Unit)
-            val nextViewed = (status.viewedByUids + uid).distinct().take(20)
-            statusRef.update(
-                mapOf(
-                    "viewedByUids" to nextViewed,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, statusRef.path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun deleteStatus(statusId: String): Result<Unit> {
-        val statusRef = db.collection("statuses").document(statusId)
-        return try {
-            requireUserId()
-            statusRef.delete().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, statusRef.path)
-            Result.failure(e)
-        }
-    }
-
     suspend fun startCall(
         chat: Chat,
         myProfile: UserProfile,
@@ -1549,6 +1484,9 @@ class BartaRepository(
         val callRef = db.collection("calls").document()
         return try {
             val uid = requireUserId()
+            if (isDirectPeerBlockedByMe(uid, chat)) {
+                return Result.failure(IllegalStateException("You blocked this user. Unblock them to place a call."))
+            }
             val callerName = myProfile.displayName.ifBlank { "Me" }.take(60)
             val callerColor = myProfile.avatarColorHex.ifBlank { "#00A884" }.take(16)
 
@@ -2037,6 +1975,35 @@ class BartaRepository(
                 }
                 .logFirestoreErrors(uid, OperationType.LIST, "calls/$callId/translations")
         )
+    }
+
+    private suspend fun isDirectPeerBlockedByMe(uid: String, chat: Chat): Boolean {
+        val peerUid = chat.peerUidFor(uid) ?: return false
+        if (peerUid.isBlank() || peerUid == uid) return false
+        return runCatching {
+            val snap = db.collection("users").document(uid)
+                .collection("blocked").document(peerUid)
+                .get()
+                .await()
+            snap.exists() && snap.getBoolean("restricted") != true
+        }.getOrDefault(false)
+    }
+
+    suspend fun refreshHomeDataFromServer(userId: String): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        check(uid == userId) { "Cross-user refresh denied." }
+        val server = com.google.firebase.firestore.Source.SERVER
+        runCatching { db.collection("users").document(uid).get(server).await() }
+        runCatching {
+            db.collection("chats").whereArrayContains("memberUids", uid).get(server).await()
+        }
+        runCatching {
+            db.collection("users").document(uid).collection("contacts").get(server).await()
+        }
+        runCatching {
+            db.collection("calls").whereArrayContains("memberUids", uid).get(server).await()
+        }
+        Unit
     }
 
     private fun normalizeHandle(raw: String): String =

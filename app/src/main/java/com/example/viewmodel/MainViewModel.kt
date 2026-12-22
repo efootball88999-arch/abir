@@ -10,13 +10,13 @@ import com.example.model.CallStatus
 import com.example.model.Chat
 import com.example.model.ChatKind
 import com.example.model.Contact
-import com.example.model.StatusUpdate
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +58,9 @@ class MainViewModel(
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
     private val _events = MutableSharedFlow<MainEvent>(extraBufferCapacity = 8)
     val events = _events.asSharedFlow()
@@ -171,9 +174,6 @@ class MainViewModel(
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = emptyMap()
         )
-
-    val statusesState: StateFlow<UiState<List<StatusUpdate>>> = repository.observeStatuses(currentUserId)
-        .toUiStateFlow("Failed to load updates")
 
     val callsState: StateFlow<UiState<List<CallSession>>> = repository.observeCalls(currentUserId)
         .toUiStateFlow("Failed to load calls")
@@ -314,37 +314,6 @@ class MainViewModel(
         }
     }
 
-    fun postStatus(text: String, backgroundHex: String) {
-        val profile = (profileState.value as? UiState.Success)?.data ?: UserProfile(userId = currentUserId)
-        val contacts = (contactsState.value as? UiState.Success)?.data.orEmpty()
-        viewModelScope.launch {
-            _isBusy.value = true
-            repository.postStatus(profile, contacts, text, backgroundHex)
-                .onSuccess {
-                    _events.emit(MainEvent.ShowMessage("Status posted"))
-                }
-                .onFailure { error ->
-                    _events.emit(MainEvent.ShowMessage(error.localizedMessage ?: "Failed to post status"))
-                }
-            _isBusy.value = false
-        }
-    }
-
-    fun markStatusViewed(status: StatusUpdate) {
-        viewModelScope.launch {
-            repository.markStatusViewed(status)
-        }
-    }
-
-    fun deleteStatus(statusId: String) {
-        viewModelScope.launch {
-            repository.deleteStatus(statusId)
-                .onFailure { error ->
-                    _events.emit(MainEvent.ShowMessage(error.localizedMessage ?: "Failed to delete status"))
-                }
-        }
-    }
-
     fun updateProfile(
         name: String,
         about: String,
@@ -379,6 +348,27 @@ class MainViewModel(
         if (handle.isBlank()) return
         viewModelScope.launch {
             repository.updatePresence(handle)
+        }
+    }
+
+    fun refreshAll(onComplete: () -> Unit = {}) {
+        if (_isRefreshing.value) return
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            try {
+                val handle = (profileState.value as? UiState.Success)?.data?.handle.orEmpty()
+                if (handle.isNotBlank()) {
+                    runCatching { repository.updatePresence(handle) }
+                }
+                repository.refreshHomeDataFromServer(currentUserId)
+                    .onFailure { err ->
+                        _events.emit(MainEvent.ShowMessage(err.localizedMessage ?: "Refresh failed"))
+                    }
+                delay(420L)
+            } finally {
+                _isRefreshing.value = false
+                onComplete()
+            }
         }
     }
 

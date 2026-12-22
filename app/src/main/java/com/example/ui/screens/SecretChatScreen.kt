@@ -201,10 +201,14 @@ fun SecretChatScreen(
     // Rule #8: Auto-lock on hardware/gesture Back press
     BackHandler { lockAndExit() }
 
-    // Clear any stale FLAG_SECURE so streaming previews and displays render properly.
+    // Respect the user's Screenshot Protection setting instead of clearing FLAG_SECURE unconditionally.
     DisposableEffect(context) {
         val window = (context as? Activity)?.window
-        window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (com.example.settings.PrivacySecurityStore.config.value.screenshotProtectionEnabled) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
         onDispose {
             stopVoicePlayback()
             voiceRecorder.stopAndDiscard()

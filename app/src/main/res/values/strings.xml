@@ -5,9 +5,77 @@
     <!-- Auth Screen -->
     <string name="auth_welcome_title">Welcome to PipVoice</string>
     <string name="auth_welcome_subtitle">Full HD video calls, voice notes, live translation, and real-time messaging with friends</string>
-    <string name="auth_privacy_note">Your chats and contacts stay synced safely with your Google account</string>
+    <string name="auth_privacy_note">Secured with Firebase Authentication &amp; encrypted connections</string>
     <string name="auth_google_sign_in_button">Continue with Google</string>
-    <string name="auth_signing_in">Signing in...</string>
+    <string name="auth_create_account_button">Create Account</string>
+    <string name="auth_sign_in_button">Sign In</string>
+    <string name="auth_or_divider">OR</string>
+    <string name="auth_signing_in">Please wait...</string>
+    <string name="auth_tab_sign_in">Sign In</string>
+    <string name="auth_tab_create_account">Create Account</string>
+    <string name="auth_login_identifier_label">Mobile Number or Email</string>
+    <string name="auth_password_label">Password *</string>
+    <string name="auth_password_login_label">Password</string>
+    <string name="auth_confirm_password_label">Confirm Password *</string>
+    <string name="auth_show_password_cd">Show password</string>
+    <string name="auth_hide_password_cd">Hide password</string>
+    <string name="auth_switch_to_create">New to PipVoice? Create an account</string>
+    <string name="auth_switch_to_sign_in">Already have an account? Sign In</string>
+    <string name="auth_add_photo">Add photo</string>
+    <string name="auth_change_photo">Change photo</string>
+    <string name="auth_full_name_label">Full Name *</string>
+    <string name="auth_username_label">Username / Handle *</string>
+    <string name="auth_username_hint">e.g. rahim_123</string>
+    <string name="auth_phone_label">Mobile Number *</string>
+    <string name="auth_email_label">Email Address (optional)</string>
+    <string name="auth_dob_label">Date of Birth *</string>
+    <string name="auth_dob_placeholder">Select date</string>
+    <string name="auth_gender_label">Gender *</string>
+    <string name="auth_bio_label">About / Bio (optional)</string>
+    <string name="auth_terms_text">I agree to the Terms of Service &amp; Privacy Policy</string>
+    <string name="auth_err_name">Please enter your full name.</string>
+    <string name="auth_err_username">Username must be 3–24 chars (a–z, 0–9, _).</string>
+    <string name="auth_err_phone">Please enter a valid mobile number (7–15 digits).</string>
+    <string name="auth_err_identifier">Please enter your mobile number or email.</string>
+    <string name="auth_err_email">Please enter a valid email address.</string>
+    <string name="auth_err_dob">Please select your date of birth.</string>
+    <string name="auth_err_gender">Please select your gender.</string>
+    <string name="auth_err_password">Password must be at least 6 characters.</string>
+    <string name="auth_err_password_login">Please enter your password.</string>
+    <string name="auth_err_confirm_password">Passwords do not match.</string>
+    <string name="auth_err_terms">Please accept the Terms &amp; Privacy Policy to continue.</string>
+    <string name="auth_forgot_password">Forgot password?</string>
+    <string name="auth_forgot_password_title">Reset Password</string>
+    <string name="auth_forgot_password_desc">Enter the email address linked to your account to receive a password reset link.</string>
+    <string name="auth_forgot_password_sent">Password reset link sent! Please check your email inbox.</string>
+    <string name="auth_send_reset_link">Send Link</string>
+    <string name="auth_first_name_label">First Name *</string>
+    <string name="auth_last_name_label">Last Name *</string>
+    <string name="auth_err_first_name">Please enter your first name.</string>
+    <string name="auth_err_last_name">Please enter your last name.</string>
+    <string name="auth_step_counter">Step %1$d of %2$d</string>
+    <string name="auth_next_button">Next</string>
+    <string name="auth_skip_button">Skip</string>
+    <string name="auth_step1_title">What\'s your name?</string>
+    <string name="auth_step1_subtitle">Enter your first and last name as you\'d like friends to see it.</string>
+    <string name="auth_step2_title">Mobile number &amp; email</string>
+    <string name="auth_step2_subtitle">Your mobile number is used to sign in securely to PipVoice.</string>
+    <string name="auth_step3_title">What\'s your date of birth?</string>
+    <string name="auth_step3_subtitle">Choose your birthday. This will be saved to your profile.</string>
+    <string name="auth_step4_title">What\'s your gender?</string>
+    <string name="auth_step4_subtitle">Select the option that best describes you.</string>
+    <string name="auth_step5_title">Choose your username</string>
+    <string name="auth_step5_subtitle">Pick a unique @handle and an optional bio for your profile.</string>
+    <string name="auth_step6_title">Add a profile photo</string>
+    <string name="auth_step6_subtitle">Help friends recognize you easily. You can also skip this for now.</string>
+    <string name="auth_step7_title">Set a secure password</string>
+    <string name="auth_step7_subtitle">Create a password with at least 6 characters and finish your account.</string>
+    <string name="profile_account_details_section">Account Details</string>
+    <string name="profile_phone_label">Mobile Number</string>
+    <string name="profile_dob_label">Date of Birth</string>
+    <string name="profile_gender_label">Gender</string>
+    <string name="profile_first_name_label">First Name</string>
+    <string name="profile_last_name_label">Last Name</string>
 
     <!-- Bottom Navigation -->
     <string name="nav_chats">Chats</string>
@@ -110,16 +178,6 @@
     <string name="group_name_placeholder">e.g. Friends Circle</string>
     <string name="select_members_label">Select members from contacts</string>
     <string name="create_group_button">Create group</string>
-
-    <!-- Updates / Status -->
-    <string name="status_section_my_status">My status</string>
-    <string name="status_tap_to_add">Add a new status update</string>
-    <string name="status_recent_updates">Recent updates</string>
-    <string name="status_empty">No status updates yet</string>
-    <string name="status_create_title">Post a status</string>
-    <string name="status_input_hint">What\'s on your mind?</string>
-    <string name="status_post_button">Post</string>
-    <string name="status_views_count">%1$d views</string>
 
     <!-- Contacts -->
     <string name="contacts_title">Contacts</string>

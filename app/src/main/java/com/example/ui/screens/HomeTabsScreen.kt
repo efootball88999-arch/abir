@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -58,8 +59,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -99,7 +103,6 @@ import com.example.model.CallStatus
 import com.example.model.Chat
 import com.example.model.ChatKind
 import com.example.model.Contact
-import com.example.model.StatusUpdate
 import com.example.model.UiState
 import com.example.model.UserHandle
 import com.example.model.UserProfile
@@ -108,13 +111,11 @@ import com.example.settings.ChatCardAnimationMode
 import com.example.ui.components.AddContactDialog
 import com.example.ui.components.BartaAvatar
 import com.example.ui.components.CreateGroupBottomSheet
-import com.example.ui.components.CreateStatusDialog
 import com.example.ui.components.NewChatBottomSheet
 import com.example.ui.components.LiquidGlass
 import com.example.ui.components.PipBlue
 import com.example.ui.components.PipChatBackdrop
 import com.example.ui.components.PipChatLogoMark
-import com.example.ui.components.PipCreateStoryCard
 import com.example.ui.components.PipFloatingBottomBar
 import com.example.ui.components.PipFloatingChatCard
 import com.example.ui.components.PipGlowingChatFab
@@ -122,29 +123,15 @@ import com.example.ui.components.PipHeaderCircleButton
 import com.example.ui.components.PipInk
 import com.example.ui.components.PipMuted
 import com.example.ui.components.PipSearchPill
-import com.example.ui.components.PipStoryAvatarItem
 import com.example.ui.components.iridescentGlassBrush
 import com.example.ui.components.liquidGlassSurface
-import com.example.status.StatusItem
-import com.example.status.StatusMediaType
-import com.example.status.StatusRepository
-import com.example.status.StatusSettingsStore
 import com.example.ui.components.LiquidGlassDialog
 import com.example.ui.components.StarredMessagesDialog
-import com.example.ui.components.StatusViewerDialog
 import com.example.ui.components.formatTimestampClock
 import com.example.ui.theme.LocalBartaColors
 import com.example.viewmodel.ChatFilter
 import com.example.viewmodel.MainEvent
 import com.example.viewmodel.MainViewModel
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.TextFields
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -158,10 +145,7 @@ fun HomeTabsScreen(
     onOpenProfile: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenChatAppearance: () -> Unit = {},
-    statusRepository: StatusRepository? = null,
-    onOpenStatusCreator: (StatusMediaType) -> Unit = {},
-    onOpenStatusViewer: (List<StatusItem>, Int) -> Unit = { _, _ -> },
-    onOpenStatusSettings: () -> Unit = {}
+    onOpenAccountSwitcher: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -173,15 +157,20 @@ fun HomeTabsScreen(
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
     val chatsState by viewModel.filteredChatsState.collectAsStateWithLifecycle()
     val contactsState by viewModel.contactsState.collectAsStateWithLifecycle()
-    val statusesState by viewModel.statusesState.collectAsStateWithLifecycle()
     val callsState by viewModel.callsState.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val chatFilter by viewModel.chatFilter.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val starredMessages by viewModel.starredMessages.collectAsStateWithLifecycle()
     val peerHandlesByUid by viewModel.peerHandlesByUid.collectAsStateWithLifecycle()
     val unreadCountsByChatId by viewModel.unreadCountsByChatId.collectAsStateWithLifecycle()
     var presenceNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    val handlePullRefresh: () -> Unit = {
+        viewModel.refreshAll {
+            presenceNowMs = System.currentTimeMillis()
+        }
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -190,15 +179,13 @@ fun HomeTabsScreen(
         }
     }
 
-    // 0 = Chats, 1 = People, 2 = Stories, 3 = Menu
+    // 0 = Chats, 1 = People, 2 = Menu
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showCallsSubScreen by rememberSaveable { mutableStateOf(false) }
     var showNewChatSheet by remember { mutableStateOf(false) }
     var showCreateGroupSheet by remember { mutableStateOf(false) }
     var showAddContactDialog by remember { mutableStateOf(false) }
-    var showCreateStatusDialog by remember { mutableStateOf(false) }
     var showStarredSheet by remember { mutableStateOf(false) }
-    var viewingStatus by remember { mutableStateOf<StatusUpdate?>(null) }
     var chatContextTarget by remember { mutableStateOf<Chat?>(null) }
 
     val selfTitle = stringResource(R.string.chat_self_title)
@@ -223,7 +210,6 @@ fun HomeTabsScreen(
                 is MainEvent.OpenCall -> onOpenCall(event.callId)
                 is MainEvent.ShowMessage -> {
                     showAddContactDialog = false
-                    showCreateStatusDialog = false
                     snackbarHostState.showSnackbar(event.text)
                 }
             }
@@ -232,15 +218,6 @@ fun HomeTabsScreen(
 
     val myProfile = (profileState as? UiState.Success)?.data
     val contactsList = (contactsState as? UiState.Success)?.data.orEmpty()
-    val chatsList = (chatsState as? UiState.Success)?.data.orEmpty()
-    val statusesList = (statusesState as? UiState.Success)?.data.orEmpty()
-    val statusConfig by StatusSettingsStore.config.collectAsStateWithLifecycle()
-    val richStatuses by remember(currentUserId, statusRepository) {
-        statusRepository?.observeStatuses(currentUserId) ?: kotlinx.coroutines.flow.flowOf(emptyList())
-    }.collectAsStateWithLifecycle(initialValue = emptyList())
-    val activeRichStatuses = remember(richStatuses) {
-        richStatuses.filter { !it.isArchived && !it.isExpired() }
-    }
 
     PipChatBackdrop(isDark = isDark) {
         Scaffold(
@@ -268,25 +245,20 @@ fun HomeTabsScreen(
                         title = when {
                             showCallsSubScreen -> "Calls"
                             selectedTab == 1 -> "People"
-                            selectedTab == 2 -> "Stories"
-                            selectedTab == 3 -> "Menu"
+                            selectedTab == 2 -> "Menu"
                             else -> "PipVoice"
                         },
                         isBrandHome = selectedTab == 0 && !showCallsSubScreen,
                         showBack = showCallsSubScreen,
                         isDark = isDark,
                         onBack = { showCallsSubScreen = false },
-                        onCameraClick = {
-                            if (statusRepository != null) onOpenStatusCreator(StatusMediaType.PHOTO)
-                            else showCreateStatusDialog = true
-                        },
                         onComposeClick = {
                             if (selectedTab == 1) showAddContactDialog = true
                             else showNewChatSheet = true
                         },
                         onMenuClick = {
                             showCallsSubScreen = false
-                            selectedTab = 3
+                            selectedTab = 2
                         }
                     )
 
@@ -296,6 +268,8 @@ fun HomeTabsScreen(
                                 currentUserId = currentUserId,
                                 callsState = callsState,
                                 isDark = isDark,
+                                isRefreshing = isRefreshing,
+                                onRefresh = handlePullRefresh,
                                 onRedial = { call, kind ->
                                     viewModel.startCallByChatId(call.chatId, kind)
                                 }
@@ -303,8 +277,6 @@ fun HomeTabsScreen(
                             selectedTab == 0 -> ChatsTabContent(
                                 currentUserId = currentUserId,
                                 chatsState = chatsState,
-                                contacts = contactsList,
-                                statuses = statusesList,
                                 peerHandlesByUid = peerHandlesByUid,
                                 unreadCountsByChatId = unreadCountsByChatId,
                                 nowMillis = presenceNowMs,
@@ -313,22 +285,8 @@ fun HomeTabsScreen(
                                 chatFilter = chatFilter,
                                 onFilterChange = viewModel::updateChatFilter,
                                 isDark = isDark,
-                                onCreateStory = {
-                                    if (statusRepository != null) onOpenStatusCreator(StatusMediaType.TEXT)
-                                    else showCreateStatusDialog = true
-                                },
-                                onViewStatus = { status ->
-                                    val richIdx = activeRichStatuses.indexOfFirst { it.id == status.id }
-                                    if (statusRepository != null && richIdx >= 0) {
-                                        onOpenStatusViewer(activeRichStatuses, richIdx)
-                                    } else {
-                                        viewingStatus = status
-                                        viewModel.markStatusViewed(status)
-                                    }
-                                },
-                                onContactStoryClick = { contact ->
-                                    viewModel.startChatWithContact(contact, selfTitle)
-                                },
+                                isRefreshing = isRefreshing,
+                                onRefresh = handlePullRefresh,
                                 onAiClick = { showNewChatSheet = true },
                                 onOpenChat = onOpenChat,
                                 onLongPressChat = { chatContextTarget = it }
@@ -338,32 +296,11 @@ fun HomeTabsScreen(
                                 peerHandlesByUid = peerHandlesByUid,
                                 nowMillis = presenceNowMs,
                                 isDark = isDark,
+                                isRefreshing = isRefreshing,
+                                onRefresh = handlePullRefresh,
                                 onContactClick = { contact -> viewModel.startChatWithContact(contact, selfTitle) },
                                 onToggleFavorite = viewModel::toggleFavoriteContact,
                                 onDeleteContact = viewModel::deleteContact
-                            )
-                            selectedTab == 2 -> RichUpdatesTabContent(
-                                currentUserId = currentUserId,
-                                myProfile = myProfile,
-                                richStatuses = activeRichStatuses,
-                                mutedUserIds = statusConfig.mutedUserIds,
-                                isDark = isDark,
-                                onCreateWithMode = { mode ->
-                                    if (statusRepository != null) onOpenStatusCreator(mode)
-                                    else showCreateStatusDialog = true
-                                },
-                                onOpenStatusSettings = onOpenStatusSettings,
-                                onViewStatusList = { list, idx ->
-                                    onOpenStatusViewer(list, idx)
-                                },
-                                onBatchDelete = { ids ->
-                                    val repo = statusRepository ?: return@RichUpdatesTabContent
-                                    scope.launch {
-                                        repo.batchDeleteStatuses(ids).onSuccess { count ->
-                                            snackbarHostState.showSnackbar("Deleted $count status(es)")
-                                        }
-                                    }
-                                }
                             )
                             else -> PipMenuHubContent(
                                 profile = myProfile,
@@ -377,34 +314,25 @@ fun HomeTabsScreen(
                                 },
                                 onOpenChatAppearance = onOpenChatAppearance,
                                 onOpenSettings = onOpenSettings,
+                                onOpenAccountSwitcher = onOpenAccountSwitcher,
                                 onSignOut = { signOutUser(credentialManager, scope) }
                             )
                         }
                     }
                 }
 
-                // Glowing Floating Action Button matching the screenshot
-                if (!showCallsSubScreen && selectedTab != 3) {
+                // Glowing Floating Action Button
+                if (!showCallsSubScreen && selectedTab != 2) {
                     PipGlowingChatFab(
-                        icon = when (selectedTab) {
-                            1 -> Icons.Filled.PersonAdd
-                            2 -> Icons.Filled.Edit
-                            else -> Icons.Rounded.AddComment
-                        },
-                        contentDescription = when (selectedTab) {
-                            1 -> stringResource(R.string.contacts_add_button)
-                            2 -> stringResource(R.string.status_create_title)
-                            else -> stringResource(R.string.action_new_chat)
+                        icon = if (selectedTab == 1) Icons.Filled.PersonAdd else Icons.Rounded.AddComment,
+                        contentDescription = if (selectedTab == 1) {
+                            stringResource(R.string.contacts_add_button)
+                        } else {
+                            stringResource(R.string.action_new_chat)
                         },
                         onClick = {
-                            when (selectedTab) {
-                                1 -> showAddContactDialog = true
-                                2 -> {
-                                    if (statusRepository != null) onOpenStatusCreator(StatusMediaType.TEXT)
-                                    else showCreateStatusDialog = true
-                                }
-                                else -> showNewChatSheet = true
-                            }
+                            if (selectedTab == 1) showAddContactDialog = true
+                            else showNewChatSheet = true
                         },
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -414,7 +342,7 @@ fun HomeTabsScreen(
 
                 // Floating Frosted Pill Bottom Navigation Bar
                 PipFloatingBottomBar(
-                    selectedTab = if (showCallsSubScreen) 3 else selectedTab,
+                    selectedTab = if (showCallsSubScreen) 2 else selectedTab,
                     onSelectTab = { index ->
                         showCallsSubScreen = false
                         selectedTab = index
@@ -457,21 +385,6 @@ fun HomeTabsScreen(
             isBusy = isBusy,
             onDismiss = { showAddContactDialog = false },
             onConfirm = viewModel::addContact
-        )
-    }
-
-    if (showCreateStatusDialog) {
-        CreateStatusDialog(
-            isBusy = isBusy,
-            onDismiss = { showCreateStatusDialog = false },
-            onPost = viewModel::postStatus
-        )
-    }
-
-    viewingStatus?.let { status ->
-        StatusViewerDialog(
-            status = status,
-            onDismiss = { viewingStatus = null }
         )
     }
 
@@ -549,7 +462,6 @@ private fun PipHomeHeader(
     showBack: Boolean,
     isDark: Boolean,
     onBack: () -> Unit,
-    onCameraClick: () -> Unit,
     onComposeClick: () -> Unit,
     onMenuClick: () -> Unit
 ) {
@@ -578,13 +490,22 @@ private fun PipHomeHeader(
 
         Column(modifier = Modifier.weight(1f)) {
             if (isBrandHome) {
+                val appName = stringResource(R.string.app_name)
+                val brandPrefix = if (appName.startsWith("Pip", ignoreCase = true) && appName.length > 3) {
+                    appName.substring(0, 3)
+                } else appName
+                val brandSuffix = if (brandPrefix.length < appName.length) {
+                    appName.substring(brandPrefix.length)
+                } else ""
                 Text(
                     text = buildAnnotatedString {
                         withStyle(SpanStyle(color = primaryText, fontWeight = FontWeight.ExtraBold)) {
-                            append("Pip")
+                            append(brandPrefix)
                         }
-                        withStyle(SpanStyle(color = PipBlue, fontWeight = FontWeight.ExtraBold)) {
-                            append("Chat")
+                        if (brandSuffix.isNotEmpty()) {
+                            withStyle(SpanStyle(color = PipBlue, fontWeight = FontWeight.ExtraBold)) {
+                                append(brandSuffix)
+                            }
                         }
                     },
                     fontSize = 24.sp,
@@ -611,13 +532,6 @@ private fun PipHomeHeader(
 
         if (!showBack) {
             PipHeaderCircleButton(
-                icon = Icons.Outlined.PhotoCamera,
-                contentDescription = "Camera",
-                isDark = isDark,
-                onClick = onCameraClick,
-                testTag = "home_camera_button"
-            )
-            PipHeaderCircleButton(
                 icon = Icons.Outlined.Edit,
                 contentDescription = "New chat",
                 isDark = isDark,
@@ -635,12 +549,11 @@ private fun PipHomeHeader(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatsTabContent(
     currentUserId: String,
     chatsState: UiState<List<Chat>>,
-    contacts: List<Contact>,
-    statuses: List<StatusUpdate>,
     peerHandlesByUid: Map<String, UserHandle>,
     unreadCountsByChatId: Map<String, Int>,
     nowMillis: Long,
@@ -649,9 +562,8 @@ private fun ChatsTabContent(
     chatFilter: ChatFilter,
     onFilterChange: (ChatFilter) -> Unit,
     isDark: Boolean,
-    onCreateStory: () -> Unit,
-    onViewStatus: (StatusUpdate) -> Unit,
-    onContactStoryClick: (Contact) -> Unit,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
     onAiClick: () -> Unit,
     onOpenChat: (String) -> Unit,
     onLongPressChat: (Chat) -> Unit
@@ -714,6 +626,13 @@ private fun ChatsTabContent(
         }
     }
 
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("chats_pull_to_refresh")
+    ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 2.dp, bottom = 108.dp),
@@ -728,49 +647,6 @@ private fun ChatsTabContent(
                 onAiClick = onAiClick,
                 modifier = Modifier.padding(horizontal = 14.dp)
             )
-        }
-
-        // Stories Strip (Create Story card + active stories + online contacts)
-        item(key = "stories_strip") {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                item(key = "create_story") {
-                    PipCreateStoryCard(isDark = isDark, onClick = onCreateStory)
-                }
-
-                // Active Statuses first
-                items(statuses.take(8), key = { "st_${it.id}" }) { status ->
-                    val handle = peerHandlesByUid[status.authorId]
-                    PipStoryAvatarItem(
-                        name = status.authorName,
-                        colorHex = status.authorAvatarColor,
-                        photoBase64 = handle?.photoBase64.orEmpty(),
-                        isOnline = handle?.isOnlineNow(nowMillis) == true,
-                        isViewed = currentUserId in status.viewedByUids,
-                        isDark = isDark,
-                        onClick = { onViewStatus(status) }
-                    )
-                }
-
-                // Contacts / peers without an active status fill the story bar naturally
-                val statusAuthors = statuses.map { it.authorId }.toSet()
-                val storyContacts = contacts.filter { it.contactUid !in statusAuthors }.take(10)
-                items(storyContacts, key = { "ct_${it.id}" }) { contact ->
-                    val handle = peerHandlesByUid[contact.contactUid]
-                    PipStoryAvatarItem(
-                        name = contact.displayName,
-                        colorHex = contact.avatarColorHex,
-                        photoBase64 = handle?.photoBase64.orEmpty(),
-                        isOnline = handle?.isOnlineNow(nowMillis) == true,
-                        isViewed = false,
-                        isDark = isDark,
-                        onClick = { onContactStoryClick(contact) }
-                    )
-                }
-            }
         }
 
         // Subtle icy filter pills (All / Pinned / Groups)
@@ -913,9 +789,9 @@ private fun ChatsTabContent(
                             preview = preview,
                             timeLabel = timeLabel,
                             avatarColorHex = colorHex,
-                            avatarPhotoBase64 = peerHandle?.photoBase64.orEmpty(),
+                            avatarPhotoBase64 = peerHandle?.visiblePhotoBase64(isContact = peerUid != null && peerUid in peerHandlesByUid).orEmpty(),
                             chatKind = chat.kind(),
-                            isOnline = peerHandle?.isOnlineNow(nowMillis) == true,
+                            isOnline = peerHandle?.isOnlineNow(nowMillis, isContact = peerUid != null && peerUid in peerHandlesByUid) == true,
                             isHighlighted = isHighlighted,
                             isPinned = chat.isPinnedBy(currentUserId),
                             isTyping = isPeerTyping,
@@ -936,6 +812,7 @@ private fun ChatsTabContent(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -948,6 +825,7 @@ private fun PipMenuHubContent(
     onStarredMessages: () -> Unit,
     onOpenChatAppearance: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenAccountSwitcher: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val textColor = if (isDark) LiquidGlass.DarkInk else PipInk
@@ -981,7 +859,7 @@ private fun PipMenuHubContent(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     BartaAvatar(
-                        name = profile?.displayName.orEmpty().ifBlank { "PipChat" },
+                        name = profile?.displayName.orEmpty().ifBlank { stringResource(R.string.app_name) },
                         colorHex = profile?.avatarColorHex.orEmpty().ifBlank { "#0A66FF" },
                         photoBase64 = profile?.photoBase64.orEmpty(),
                         isOnline = true,
@@ -998,6 +876,16 @@ private fun PipMenuHubContent(
                             text = if (!profile?.handle.isNullOrBlank()) "@${profile?.handle}" else "Tap to edit profile",
                             color = subColor,
                             fontSize = 13.sp
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenAccountSwitcher,
+                        modifier = Modifier.testTag("menu_profile_switch_account_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SwitchAccount,
+                            contentDescription = "Switch or add account",
+                            tint = if (isDark) LiquidGlass.AquaSoft else LiquidGlass.VioletDeep
                         )
                     }
                     Icon(
@@ -1026,6 +914,16 @@ private fun PipMenuHubContent(
         }
         item {
             PipMenuRowCard(Icons.Filled.Person, "Edit Profile", "Update name, photo & bio", isDark, onOpenProfile, "menu_profile")
+        }
+        item {
+            PipMenuRowCard(
+                icon = Icons.Filled.SwitchAccount,
+                title = "Switch / Add Account",
+                subtitle = "Add multiple accounts and switch anytime",
+                isDark = isDark,
+                onClick = onOpenAccountSwitcher,
+                testTag = "menu_switch_account"
+            )
         }
         item {
             PipMenuRowCard(
@@ -1101,346 +999,15 @@ private fun PipMenuRowCard(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun RichUpdatesTabContent(
-    currentUserId: String,
-    myProfile: UserProfile?,
-    richStatuses: List<StatusItem>,
-    mutedUserIds: Set<String>,
-    isDark: Boolean,
-    onCreateWithMode: (StatusMediaType) -> Unit,
-    onOpenStatusSettings: () -> Unit,
-    onViewStatusList: (List<StatusItem>, Int) -> Unit,
-    onBatchDelete: (Set<String>) -> Unit
-) {
-    val myStatuses = remember(richStatuses, currentUserId) {
-        richStatuses.filter { it.authorId == currentUserId }
-    }
-    val otherStatuses = remember(richStatuses, currentUserId) {
-        richStatuses.filter { it.authorId != currentUserId }
-    }
-    val mutedStatuses = remember(otherStatuses, mutedUserIds) {
-        otherStatuses.filter { it.authorId in mutedUserIds }
-    }
-    val unmutedStatuses = remember(otherStatuses, mutedUserIds) {
-        otherStatuses.filter { it.authorId !in mutedUserIds }
-    }
-    val recentStatuses = remember(unmutedStatuses, currentUserId) {
-        unmutedStatuses.filter { currentUserId !in it.viewedByUids }
-    }
-    val viewedStatuses = remember(unmutedStatuses, currentUserId) {
-        unmutedStatuses.filter { currentUserId in it.viewedByUids }
-    }
-
-    var selectedForDelete by remember { mutableStateOf(setOf<String>()) }
-    val multiSelectMode = selectedForDelete.isNotEmpty()
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 108.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp)
-    ) {
-        if (multiSelectMode) {
-            item {
-                Surface(
-                    shape = LiquidGlass.CardShape,
-                    color = Color.Transparent,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .liquidGlassSurface(LiquidGlass.CardShape, isDark = isDark)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = { selectedForDelete = emptySet() }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Cancel selection")
-                        }
-                        Text(
-                            text = "${selectedForDelete.size} selected",
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(
-                            onClick = {
-                                onBatchDelete(selectedForDelete)
-                                selectedForDelete = emptySet()
-                            }
-                        ) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Delete selected", tint = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                }
-            }
-        }
-
-        // My Status Header Card + Quick-Add Buttons
-        item {
-            Surface(
-                onClick = {
-                    if (myStatuses.isNotEmpty()) onViewStatusList(myStatuses, 0)
-                    else onCreateWithMode(StatusMediaType.TEXT)
-                },
-                shape = LiquidGlass.CardShape,
-                color = Color.Transparent,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .liquidGlassSurface(
-                        shape = LiquidGlass.CardShape,
-                        isDark = isDark,
-                        tintBrush = iridescentGlassBrush(isDark),
-                        shadowElevation = 8.dp,
-                        iridescentBorder = true
-                    )
-                    .testTag("my_status_home_card")
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box {
-                            BartaAvatar(
-                                name = myProfile?.displayName ?: "P",
-                                colorHex = myProfile?.avatarColorHex ?: "#0A66FF",
-                                size = 54.dp,
-                                photoBase64 = myProfile?.photoBase64.orEmpty(),
-                                hasStatusRing = myStatuses.isNotEmpty(),
-                                isViewedStatus = false,
-                                isOnline = true
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .align(Alignment.BottomEnd)
-                                    .clip(CircleShape)
-                                    .background(PipBlue),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.status_section_my_status),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = if (myStatuses.isEmpty()) "Tap to share text, photo, video, voice or music"
-                                else "${myStatuses.size} active status(es) • Tap to view",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = onOpenStatusSettings,
-                            modifier = Modifier.testTag("status_home_settings_btn")
-                        ) {
-                            Icon(Icons.Filled.Settings, contentDescription = "Status settings", tint = PipBlue)
-                        }
-                    }
-
-                    // Quick-add pills
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        StatusQuickAddChip(Icons.Filled.TextFields, "Text") { onCreateWithMode(StatusMediaType.TEXT) }
-                        StatusQuickAddChip(Icons.Filled.PhotoLibrary, "Photo") { onCreateWithMode(StatusMediaType.PHOTO) }
-                        StatusQuickAddChip(Icons.Filled.Videocam, "Video") { onCreateWithMode(StatusMediaType.VIDEO) }
-                        StatusQuickAddChip(Icons.Filled.Mic, "Voice") { onCreateWithMode(StatusMediaType.VOICE) }
-                        StatusQuickAddChip(Icons.Filled.MusicNote, "Music") { onCreateWithMode(StatusMediaType.MUSIC) }
-                    }
-                }
-            }
-        }
-
-        // My active status items (long-press to multi-select & batch delete)
-        if (myStatuses.isNotEmpty()) {
-            item {
-                Text(
-                    text = "My Active Updates (long-press to select)",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = PipBlue,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                )
-            }
-            items(myStatuses, key = { "mine_${it.id}" }) { status ->
-                val isSelected = status.id in selectedForDelete
-                Surface(
-                    shape = LiquidGlass.CardShape,
-                    color = Color.Transparent,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .liquidGlassSurface(LiquidGlass.CardShape, isDark = isDark, shadowElevation = 4.dp)
-                        .combinedClickable(
-                            onClick = {
-                                if (multiSelectMode) {
-                                    selectedForDelete = if (isSelected) selectedForDelete - status.id else selectedForDelete + status.id
-                                } else {
-                                    onViewStatusList(myStatuses, myStatuses.indexOf(status))
-                                }
-                            },
-                            onLongClick = {
-                                selectedForDelete = if (isSelected) selectedForDelete - status.id else selectedForDelete + status.id
-                            }
-                        )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (isSelected) {
-                            Icon(Icons.Filled.CheckCircle, contentDescription = "Selected", tint = LiquidGlass.Violet, modifier = Modifier.size(32.dp))
-                        } else {
-                            BartaAvatar(name = status.authorName, colorHex = status.authorAvatarColor, photoBase64 = status.authorPhotoBase64, size = 44.dp, hasStatusRing = true, isViewedStatus = false)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(status.effectiveCaption().ifBlank { status.typeEnum().label }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${status.typeEnum().label} • ${status.privacyEnum().label}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Text(formatTimestampClock(status.createdAt), style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-        }
-
-        // Recent (Unseen) Updates
-        if (recentStatuses.isNotEmpty()) {
-            item {
-                Text(
-                    text = "Recent Updates",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = PipBlue,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                )
-            }
-            items(recentStatuses, key = { "rec_${it.id}" }) { status ->
-                StatusFeedRow(status = status, viewed = false, isDark = isDark) {
-                    onViewStatusList(recentStatuses, recentStatuses.indexOf(status))
-                }
-            }
-        }
-
-        // Viewed Updates
-        if (viewedStatuses.isNotEmpty()) {
-            item {
-                Text(
-                    text = "Viewed Updates",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                )
-            }
-            items(viewedStatuses, key = { "seen_${it.id}" }) { status ->
-                StatusFeedRow(status = status, viewed = true, isDark = isDark) {
-                    onViewStatusList(viewedStatuses, viewedStatuses.indexOf(status))
-                }
-            }
-        }
-
-        // Muted Updates
-        if (mutedStatuses.isNotEmpty()) {
-            item {
-                Text(
-                    text = "Muted Updates",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                )
-            }
-            items(mutedStatuses, key = { "mute_${it.id}" }) { status ->
-                StatusFeedRow(status = status, viewed = true, isDark = isDark) {
-                    onViewStatusList(mutedStatuses, mutedStatuses.indexOf(status))
-                }
-            }
-        }
-
-        if (recentStatuses.isEmpty() && viewedStatuses.isEmpty() && myStatuses.isEmpty()) {
-            item {
-                Text(
-                    text = "No active statuses right now. Share your first Text, Photo, Video, Voice or Music status!",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 20.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatusQuickAddChip(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 4.dp)
-    ) {
-        Icon(icon, contentDescription = label, tint = LiquidGlass.Violet, modifier = Modifier.size(20.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun StatusFeedRow(
-    status: StatusItem,
-    viewed: Boolean,
-    isDark: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = LiquidGlass.CardShape,
-        color = Color.Transparent,
-        modifier = Modifier
-            .fillMaxWidth()
-            .liquidGlassSurface(shape = LiquidGlass.CardShape, isDark = isDark, shadowElevation = 5.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            BartaAvatar(
-                name = status.authorName,
-                colorHex = status.authorAvatarColor,
-                photoBase64 = status.authorPhotoBase64,
-                size = 52.dp,
-                hasStatusRing = true,
-                isViewedStatus = viewed
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = status.authorName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text(
-                    text = status.effectiveCaption().ifBlank { status.typeEnum().label },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Text(
-                text = formatTimestampClock(status.createdAt),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ContactsTabContent(
     contactsState: UiState<List<Contact>>,
     peerHandlesByUid: Map<String, UserHandle>,
     nowMillis: Long,
     isDark: Boolean,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
     onContactClick: (Contact) -> Unit,
     onToggleFavorite: (Contact) -> Unit,
     onDeleteContact: (String) -> Unit
@@ -1448,17 +1015,24 @@ private fun ContactsTabContent(
     val cardBg = if (isDark) Color(0xFF131D33).copy(alpha = 0.94f) else Color.White.copy(alpha = 0.94f)
     val border = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFE0EAFC)
 
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("contacts_pull_to_refresh")
+    ) {
     when (contactsState) {
-        is UiState.Loading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        is UiState.Loading -> Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = PipBlue)
         }
-        is UiState.Error -> Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        is UiState.Error -> Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), contentAlignment = Alignment.Center) {
             Text(text = contactsState.message, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
         }
         is UiState.Success -> {
             if (contactsState.data.isEmpty()) {
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(32.dp),
+                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
@@ -1529,30 +1103,41 @@ private fun ContactsTabContent(
             }
         }
     }
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CallsTabContent(
     currentUserId: String,
     callsState: UiState<List<CallSession>>,
     isDark: Boolean,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
     onRedial: (CallSession, CallKind) -> Unit
 ) {
     val colors = LocalBartaColors.current
     val cardBg = if (isDark) Color(0xFF131D33).copy(alpha = 0.94f) else Color.White.copy(alpha = 0.94f)
     val border = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFE0EAFC)
 
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("calls_pull_to_refresh")
+    ) {
     when (callsState) {
-        is UiState.Loading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        is UiState.Loading -> Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = PipBlue)
         }
-        is UiState.Error -> Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        is UiState.Error -> Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), contentAlignment = Alignment.Center) {
             Text(text = callsState.message, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
         }
         is UiState.Success -> {
             if (callsState.data.isEmpty()) {
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(32.dp),
+                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
@@ -1640,5 +1225,6 @@ private fun CallsTabContent(
                 }
             }
         }
+    }
     }
 }

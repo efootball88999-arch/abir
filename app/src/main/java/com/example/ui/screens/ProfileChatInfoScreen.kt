@@ -159,10 +159,12 @@ fun ProfileChatInfoScreen(
     val messages = (messagesState as? UiState.Success)?.data.orEmpty()
         .filter { !it.deleted && (it.createdAt?.toDate()?.time ?: Long.MAX_VALUE) > (chat?.clearedAtFor(currentUserId) ?: 0L) }
 
-    val peerUid = chat?.peerUidFor(currentUserId).orEmpty()
+    val peerUid = chat?.peerUidFor(currentUserId)?.takeIf { it.isNotBlank() }
+        ?: peerHandle?.userId.orEmpty()
     val blockedRecord: BlockedUserRecord? = blockedUsers.firstOrNull { it.blockedUid == peerUid }
     val isBlocked = blockedRecord != null && !blockedRecord.restricted
     val isRestricted = blockedRecord?.restricted == true
+    var isUpdatingBlock by remember { mutableStateOf(false) }
 
     val title = chat?.displayTitle(currentUserId, "Personal Notes") ?: peerHandle?.displayName.orEmpty().ifBlank { "Chat Info" }
     val colorHex = chat?.displayColorHex(currentUserId) ?: peerHandle?.avatarColorHex.orEmpty().ifBlank { "#4F46E5" }
@@ -457,6 +459,8 @@ fun ProfileChatInfoScreen(
                                                 title = if (isRestricted) "Remove Restriction" else "Restrict User",
                                                 subtitle = if (isRestricted) "User is currently restricted" else "Limit notifications & interactions",
                                                 onClick = {
+                                                    if (isUpdatingBlock) return@SettingsActionRow
+                                                    isUpdatingBlock = true
                                                     scope.launch {
                                                         val res = if (isRestricted) {
                                                             accountRepository.unblockUser(peerUid)
@@ -469,6 +473,7 @@ fun ProfileChatInfoScreen(
                                                                 restrictedOnly = true
                                                             )
                                                         }
+                                                        isUpdatingBlock = false
                                                         res.onSuccess {
                                                             snackbarHostState.showSnackbar(
                                                                 if (isRestricted) "Restriction removed" else "User restricted"
@@ -487,6 +492,8 @@ fun ProfileChatInfoScreen(
                                                 subtitle = if (isBlocked) "Blocked — tap to unblock" else "Stop receiving messages & calls",
                                                 tint = MaterialTheme.colorScheme.error,
                                                 onClick = {
+                                                    if (isUpdatingBlock) return@SettingsActionRow
+                                                    isUpdatingBlock = true
                                                     scope.launch {
                                                         val res = if (isBlocked) {
                                                             accountRepository.unblockUser(peerUid)
@@ -499,6 +506,7 @@ fun ProfileChatInfoScreen(
                                                                 restrictedOnly = false
                                                             )
                                                         }
+                                                        isUpdatingBlock = false
                                                         res.onSuccess {
                                                             snackbarHostState.showSnackbar(
                                                                 if (isBlocked) "User unblocked" else "User blocked"

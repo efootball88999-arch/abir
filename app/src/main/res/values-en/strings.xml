@@ -111,16 +111,6 @@
     <string name="select_members_label">Select members from contacts</string>
     <string name="create_group_button">Create group</string>
 
-    <!-- Updates / Status -->
-    <string name="status_section_my_status">My status</string>
-    <string name="status_tap_to_add">Add a new status update</string>
-    <string name="status_recent_updates">Recent updates</string>
-    <string name="status_empty">No status updates yet</string>
-    <string name="status_create_title">Post a status</string>
-    <string name="status_input_hint">What\'s on your mind?</string>
-    <string name="status_post_button">Post</string>
-    <string name="status_views_count">%1$d views</string>
-
     <!-- Contacts -->
     <string name="contacts_title">Contacts</string>
     <string name="contacts_add_button">Add contact</string>
