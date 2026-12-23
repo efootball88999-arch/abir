@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.ui.theme.AppPopupShape
 import com.example.ui.theme.LocalBartaColors
 
 /**
@@ -98,13 +99,13 @@ fun LiquidGlassDialog(
                 .widthIn(max = 460.dp)
                 .shadow(
                     elevation = 24.dp,
-                    shape = LiquidGlass.CardShape,
+                    shape = AppPopupShape.Dialog,
                     ambientColor = LiquidGlass.Violet.copy(alpha = if (isDark) 0.42f else 0.25f),
                     spotColor = LiquidGlass.Aqua.copy(alpha = if (isDark) 0.36f else 0.22f)
                 )
-                .clip(LiquidGlass.CardShape)
-                .background(fillBrush, LiquidGlass.CardShape)
-                .border(1.5.dp, rimBrush, LiquidGlass.CardShape)
+                .clip(AppPopupShape.Dialog)
+                .background(fillBrush, AppPopupShape.Dialog)
+                .border(1.5.dp, rimBrush, AppPopupShape.Dialog)
                 .drawWithContent {
                     drawContent()
                     // Glossy specular top highlight sheen
@@ -117,9 +118,9 @@ fun LiquidGlassDialog(
                             startY = 0f,
                             endY = 64f
                         ),
-                        topLeft = Offset(22f, 2f),
-                        size = Size((size.width - 44f).coerceAtLeast(0f), 42f),
-                        cornerRadius = CornerRadius(32f, 32f)
+                        topLeft = Offset(10f, 2f),
+                        size = Size((size.width - 20f).coerceAtLeast(0f), 42f),
+                        cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
                     )
                 }
                 .padding(horizontal = 22.dp, vertical = 20.dp)

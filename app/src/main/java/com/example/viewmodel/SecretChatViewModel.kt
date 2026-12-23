@@ -31,7 +31,8 @@ class SecretChatViewModel(
     private val repository: SecretChatRepository,
     private val secretChatId: String,
     private val currentUserId: String,
-    private val currentUserName: String
+    private val currentUserName: String,
+    private val callRepository: com.example.data.BartaRepository? = null
 ) : ViewModel() {
 
     private var activeSession: UnlockedSecretSession? = SecretSessionManager.getSession(secretChatId)
@@ -58,6 +59,12 @@ class SecretChatViewModel(
 
     private val _draftText = MutableStateFlow("")
     val draftText: StateFlow<String> = _draftText.asStateFlow()
+
+    private val _replyingTo = MutableStateFlow<DecryptedSecretMessage?>(null)
+    val replyingTo: StateFlow<DecryptedSecretMessage?> = _replyingTo.asStateFlow()
+
+    private val _isStartingCall = MutableStateFlow(false)
+    val isStartingCall: StateFlow<Boolean> = _isStartingCall.asStateFlow()
 
     private val _events = MutableSharedFlow<SecretVaultEvent>(extraBufferCapacity = 4)
     val events = _events.asSharedFlow()
@@ -192,11 +199,29 @@ class SecretChatViewModel(
         _draftText.value = text
     }
 
+    fun setReplyTarget(message: DecryptedSecretMessage?) {
+        _replyingTo.value = message
+    }
+
     fun sendText() {
         val session = activeSession ?: return
-        val text = _draftText.value.trim()
-        if (text.isBlank() || _isSending.value) return
+        val rawText = _draftText.value.trim()
+        if (rawText.isBlank() || _isSending.value) return
+        val reply = _replyingTo.value
+        val textToSend = if (reply != null) {
+            val preview = when (reply.mediaType) {
+                "voice" -> com.example.ai.VoiceTranslationPayload.displayPreview(reply.text, "🎤 Voice")
+                "image" -> "📷 Photo"
+                "video" -> "🎥 Video"
+                "file" -> "📎 ${reply.fileName.ifBlank { "File" }}"
+                else -> reply.text.substringAfter("» ", reply.text).take(80)
+            }
+            "↩ ${reply.senderName}: $preview\n» $rawText"
+        } else {
+            rawText
+        }
         _draftText.value = ""
+        _replyingTo.value = null
         viewModelScope.launch {
             _isSending.value = true
             try {
@@ -204,15 +229,58 @@ class SecretChatViewModel(
                     session = session,
                     senderName = currentUserName,
                     memberUids = _memberUids.value,
-                    text = text
+                    text = textToSend
                 ).onFailure { err ->
-                    _draftText.value = text
+                    _draftText.value = rawText
+                    _replyingTo.value = reply
                     _events.emit(SecretVaultEvent.Toast(err.localizedMessage ?: "Failed to send message"))
                 }
             } finally {
                 _isSending.value = false
             }
         }
+    }
+
+    fun startSecretCall(
+        callKind: com.example.model.CallKind,
+        onCallReady: (String) -> Unit
+    ) {
+        val repo = callRepository ?: run {
+            viewModelScope.launch {
+                _events.emit(SecretVaultEvent.Toast("Private calling is unavailable right now."))
+            }
+            return
+        }
+        if (_isStartingCall.value) return
+        viewModelScope.launch {
+            _isStartingCall.value = true
+            try {
+                val result = repo.startSecretCall(
+                    secretChatId = secretChatId,
+                    memberUids = _memberUids.value,
+                    callKind = callKind
+                )
+                result
+                    .onSuccess { callId -> onCallReady(callId) }
+                    .onFailure { err ->
+                        _events.emit(SecretVaultEvent.Toast(err.localizedMessage ?: "Failed to start private call"))
+                    }
+            } finally {
+                _isStartingCall.value = false
+            }
+        }
+    }
+
+    suspend fun translateVoiceNoteForReview(
+        voiceMedia: PreparedMedia,
+        targetLang: com.example.settings.ChatTranslateLanguage
+    ): Result<com.example.ai.VoiceTranslationPayload> {
+        val file = File(voiceMedia.localFilePath)
+        return com.example.ai.VoiceAiTranslator.translateAudioFile(
+            audioFile = file,
+            mimeType = voiceMedia.mimeType,
+            targetLang = targetLang
+        )
     }
 
     fun sendImageUri(context: Context, uri: Uri) {

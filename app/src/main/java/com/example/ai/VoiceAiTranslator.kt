@@ -1,0 +1,204 @@
+package com.example.ai
+
+import android.util.Log
+import com.example.settings.ChatTranslateLanguage
+import com.google.firebase.Firebase
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * Translates recorded voice message audio using Firebase AI Logic (Gemini multimodal audio).
+ * Uses `gemini-4-hydrogen` (ThinkingLevel.LOW) primary with automatic failover to
+ * `gemini-3.5-flash-lite` (ThinkingLevel.MINIMAL) only for transient failures.
+ * Never falls back on HTTP 400/403/App Check errors or coroutine cancellation.
+ */
+object VoiceAiTranslator {
+    private const val TAG = "VoiceAiTranslator"
+    private const val PRIMARY_MODEL = "gemini-4-hydrogen"
+    private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
+    private const val TIMEOUT_MS = 25_000L
+
+    private val responseSchema = Schema.obj(
+        mapOf(
+            "detectedLanguage" to Schema.string("ISO 639-1 language code spoken in the audio (e.g., bn, en, hi, ar)"),
+            "originalTranscript" to Schema.string("Accurate verbatim transcript of what was spoken"),
+            "translatedText" to Schema.string("Natural, clear, accurate translation in the target language")
+        )
+    )
+
+    private fun buildModel(modelName: String, thinkingLevel: ThinkingLevel) =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                temperature = 0.2f
+                maxOutputTokens = 4096
+                responseMimeType = "application/json"
+                responseSchema = VoiceAiTranslator.responseSchema
+                thinkingConfig = thinkingConfig {
+                    this.thinkingLevel = thinkingLevel
+                }
+            },
+            systemInstruction = content {
+                text(
+                    "You are an expert multilingual voice translator for a messaging app. " +
+                        "Transcribe spoken audio verbatim (including Bengali, English, Banglish / romanized Bengali, Hindi, Arabic, and mixed speech). " +
+                        "Understand colloquial phrasing, accents, and informal speech accurately. " +
+                        "Then produce a natural, conversational, clear translation in the requested target language. " +
+                        "Respond strictly as JSON matching the schema."
+                )
+            }
+        )
+
+    private val primaryModel by lazy { buildModel(PRIMARY_MODEL, ThinkingLevel.LOW) }
+    private val fallbackModel by lazy { buildModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL) }
+
+    suspend fun translateAudioFile(
+        audioFile: File,
+        mimeType: String,
+        targetLang: ChatTranslateLanguage
+    ): Result<VoiceTranslationPayload> = withContext(Dispatchers.IO) {
+        if (!audioFile.exists() || audioFile.length() == 0L) {
+            return@withContext Result.failure(IllegalArgumentException("Voice recording file is empty or missing."))
+        }
+        val bytes = try {
+            audioFile.readBytes()
+        } catch (t: Throwable) {
+            return@withContext Result.failure(t)
+        }
+        translateAudioBytes(bytes, mimeType, targetLang)
+    }
+
+    suspend fun translateAudioBytes(
+        audioBytes: ByteArray,
+        mimeType: String,
+        targetLang: ChatTranslateLanguage
+    ): Result<VoiceTranslationPayload> = withContext(Dispatchers.IO) {
+        if (audioBytes.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Empty audio data."))
+        }
+        if (audioBytes.size > 15 * 1024 * 1024) {
+            return@withContext Result.failure(IllegalArgumentException("Audio clip is too large for translation."))
+        }
+        val normalizedMime = when {
+            mimeType.contains("3gpp", ignoreCase = true) || mimeType.contains("amr", ignoreCase = true) -> "audio/amr"
+            mimeType.contains("aac", ignoreCase = true) || mimeType.contains("mp4", ignoreCase = true) || mimeType.contains("m4a", ignoreCase = true) -> "audio/mp4"
+            mimeType.contains("ogg", ignoreCase = true) -> "audio/ogg"
+            mimeType.contains("wav", ignoreCase = true) -> "audio/wav"
+            mimeType.contains("mpeg", ignoreCase = true) || mimeType.contains("mp3", ignoreCase = true) -> "audio/mpeg"
+            else -> "audio/mp4"
+        }
+
+        val promptText =
+            "Listen carefully to this voice message. " +
+                "1) Set 'detectedLanguage' to the ISO 639-1 code of the spoken language. " +
+                "2) Set 'originalTranscript' to the exact words spoken (use native script if Bengali/Hindi/Arabic, preserving exact meaning). " +
+                "3) Set 'translatedText' to a natural, fluent, clear translation into ${targetLang.englishName} (${targetLang.nativeLabel}, ISO: ${targetLang.code}). " +
+                "If the speaker mixes Bengali and English (Banglish), translate the complete meaning accurately into ${targetLang.englishName}."
+
+        val requestContent = content {
+            inlineData(audioBytes, normalizedMime)
+            text(promptText)
+        }
+
+        try {
+            val primaryResult = withTimeout(TIMEOUT_MS) {
+                streamJson(primaryModel, requestContent)
+            }
+            Result.success(parsePayload(primaryResult, targetLang.code))
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (primaryErr: Throwable) {
+            if (!isTransientError(primaryErr)) {
+                Log.w(TAG, "Primary voice translate non-transient error: ${primaryErr.message}")
+                return@withContext Result.failure(friendlyError(primaryErr))
+            }
+            Log.w(TAG, "Primary model failed transiently, trying fallback: ${primaryErr.message}")
+            try {
+                val fallbackResult = withTimeout(TIMEOUT_MS) {
+                    streamJson(fallbackModel, requestContent)
+                }
+                Result.success(parsePayload(fallbackResult, targetLang.code))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (fallbackErr: Throwable) {
+                Log.w(TAG, "Fallback voice translate failed: ${fallbackErr.message}")
+                Result.failure(friendlyError(fallbackErr))
+            }
+        }
+    }
+
+    private suspend fun streamJson(
+        model: com.google.firebase.ai.GenerativeModel,
+        input: com.google.firebase.ai.type.Content
+    ): String {
+        val sb = StringBuilder()
+        model.generateContentStream(input).collect { chunk ->
+            chunk.text?.let { sb.append(it) }
+        }
+        return sb.toString().trim()
+    }
+
+    private fun parsePayload(rawJson: String, targetCode: String): VoiceTranslationPayload {
+        val clean = rawJson
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val obj = JSONObject(clean)
+        val detected = obj.optString("detectedLanguage").trim().ifBlank { "" }
+        val transcript = obj.optString("originalTranscript").trim()
+        val translated = obj.optString("translatedText").trim()
+        if (transcript.isBlank() && translated.isBlank()) {
+            throw IllegalStateException("Could not detect clear speech in this voice note.")
+        }
+        return VoiceTranslationPayload(
+            detectedLang = detected,
+            targetLang = targetCode,
+            originalTranscript = transcript,
+            translatedText = translated.ifBlank { transcript }
+        )
+    }
+
+    private fun isTransientError(t: Throwable): Boolean {
+        val msg = (t.message ?: "").lowercase()
+        val name = t.javaClass.simpleName.lowercase()
+        if (msg.contains("app check") || msg.contains("appcheck") || msg.contains("attestation") ||
+            msg.contains("403") || msg.contains("401") || msg.contains("400") ||
+            msg.contains("permission") || msg.contains("invalid argument") || msg.contains("api key")
+        ) {
+            return false
+        }
+        return name.contains("timeout") ||
+            msg.contains("timeout") ||
+            msg.contains("429") ||
+            msg.contains("quota") ||
+            msg.contains("rate") ||
+            msg.contains("503") ||
+            msg.contains("504") ||
+            msg.contains("unavailable") ||
+            msg.contains("overloaded") ||
+            msg.contains("reset") ||
+            msg.contains("network")
+    }
+
+    private fun friendlyError(t: Throwable): Exception {
+        val msg = (t.message ?: "").lowercase()
+        return when {
+            msg.contains("app check") || msg.contains("appcheck") || msg.contains("403") ->
+                IllegalStateException("AI Voice Translation requires verified app check on this build. You can still send the original voice note.")
+            msg.contains("timeout") || msg.contains("network") || msg.contains("unavailable") ->
+                IllegalStateException("Network is slow right now. Please try again or send the original voice note.")
+            else -> IllegalStateException(t.localizedMessage ?: "Voice translation failed.")
+        }
+    }
+}

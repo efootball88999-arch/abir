@@ -160,6 +160,7 @@ fun MediaPreviewSendDialog(
     isSending: Boolean = false,
     uploadProgressPercent: Int = 0,
     onSwitchQuality: ((MediaUploadQuality) -> Unit)? = null,
+    onEditPhoto: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onSend: (String) -> Unit
 ) {
@@ -234,6 +235,14 @@ fun MediaPreviewSendDialog(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+                    if (media.messageType == "image" && onEditPhoto != null) {
+                        TextButton(
+                            onClick = onEditPhoto,
+                            modifier = Modifier.testTag("media_preview_edit_photo_button")
+                        ) {
+                            Text("Edit", color = Color(0xFF2CE0D5), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1473,7 +1482,7 @@ private fun ProVideoPlayerContent(
                                 DropdownMenu(
                                     expanded = showSpeedMenu,
                                     onDismissRequest = { showSpeedMenu = false },
-                                    shape = RectangleShape
+                                    shape = com.example.ui.theme.AppPopupShape.Menu
                                 ) {
                                     listOf(0.5f, 1.0f, 1.5f, 2.0f).forEach { spd ->
                                         DropdownMenuItem(
@@ -1550,7 +1559,7 @@ private fun MediaInfoDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RectangleShape,
+        shape = com.example.ui.theme.AppPopupShape.Dialog,
         title = {
             Text(
                 text = when (message.messageType) {

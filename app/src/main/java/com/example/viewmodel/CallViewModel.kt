@@ -95,6 +95,14 @@ class CallViewModel(
     private val _callFinished = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
     val callFinished = _callFinished.asSharedFlow()
 
+    private val _dataUsage = MutableStateFlow(CallDataUsage())
+    val dataUsage: StateFlow<CallDataUsage> = _dataUsage.asStateFlow()
+
+    private val relayUploadedBytes = AtomicLong(0L)
+    private val relayDownloadedBytes = AtomicLong(0L)
+    private var webrtcUploadedBytes = 0L
+    private var webrtcDownloadedBytes = 0L
+
     private var timerStarted = false
     private var speakerInitialized = false
     private var relayVideoJob: Job? = null
@@ -281,9 +289,30 @@ class CallViewModel(
 
     // --- Firestore Real-Time Media Relay Fallback ---
 
+    fun updateWebRtcDataUsage(uploadBytes: Long, downloadBytes: Long) {
+        webrtcUploadedBytes = uploadBytes.coerceAtLeast(webrtcUploadedBytes)
+        webrtcDownloadedBytes = downloadBytes.coerceAtLeast(webrtcDownloadedBytes)
+        publishDataUsage()
+    }
+
+    fun recordRelayBytesDownloaded(bytes: Long) {
+        if (bytes <= 0L) return
+        relayDownloadedBytes.addAndGet(bytes)
+        publishDataUsage()
+    }
+
+    private fun publishDataUsage() {
+        _dataUsage.value = CallDataUsage(
+            uploadBytes = webrtcUploadedBytes + relayUploadedBytes.get(),
+            downloadBytes = webrtcDownloadedBytes + relayDownloadedBytes.get()
+        )
+    }
+
     fun sendRelayVideoFrame(role: String, memberUids: List<String>, frameBase64: String) {
         if (!frameUploadInFlight.compareAndSet(false, true)) return
         val seq = videoFrameSeq.incrementAndGet()
+        relayUploadedBytes.addAndGet(frameBase64.length.toLong())
+        publishDataUsage()
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 repository.sendVideoFrame(callId, role, memberUids, frameBase64, seq)
@@ -301,6 +330,8 @@ class CallViewModel(
     ) {
         val seq = audioChunkSeq.incrementAndGet()
         val slot = (seq % FirestoreMediaRelay.AUDIO_RING_SLOTS).toInt()
+        relayUploadedBytes.addAndGet(audioBase64.length.toLong())
+        publishDataUsage()
         repository.sendAudioChunk(callId, role, memberUids, slot, audioBase64, sampleRate, seq)
     }
 
@@ -319,6 +350,8 @@ class CallViewModel(
                 .collect { frame ->
                     if (frame != null && frame.frameBase64.isNotBlank() && frame.seq > lastDecodedFrameSeq) {
                         lastDecodedFrameSeq = frame.seq
+                        relayDownloadedBytes.addAndGet(frame.frameBase64.length.toLong())
+                        publishDataUsage()
                         val decoded = withContext(Dispatchers.Default) {
                             FirestoreMediaRelay.decodeFrameBase64(frame.frameBase64)
                         }
@@ -385,5 +418,23 @@ class CallViewModel(
 
     private companion object {
         const val TAG = "CallVM"
+    }
+}
+
+data class CallDataUsage(
+    val uploadBytes: Long = 0L,
+    val downloadBytes: Long = 0L
+) {
+    val totalBytes: Long get() = uploadBytes + downloadBytes
+
+    companion object {
+        fun formatMb(bytes: Long): String {
+            val mb = bytes.toDouble() / (1024.0 * 1024.0)
+            return if (mb >= 10.0) {
+                String.format(java.util.Locale.US, "%.1f MB", mb)
+            } else {
+                String.format(java.util.Locale.US, "%.2f MB", mb)
+            }
+        }
     }
 }

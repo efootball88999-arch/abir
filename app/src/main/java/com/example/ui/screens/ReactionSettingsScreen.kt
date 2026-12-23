@@ -76,7 +76,7 @@ fun ReactionSettingsScreen(
 
     fun triggerPreview(emoji: String) {
         previewEvent = ReactionBurstEvent(emoji = emoji)
-        ReactionSoundEngine.playReactionSound(emoji, settings, forcePreview = true)
+        ReactionSoundEngine.playReactionSound(emoji, settings, forcePreview = true, context = context)
     }
 
     LiquidGlassBackdrop(isDark = colors.isDark) {
@@ -183,7 +183,12 @@ fun ReactionSettingsScreen(
                                 Slider(
                                     value = settings.soundVolume,
                                     onValueChange = { vol ->
-                                        updateSettings { it.copy(soundVolume = vol.coerceIn(0f, 1f)) }
+                                        ReactionSettingsStore.update(context) {
+                                            it.copy(soundVolume = vol.coerceIn(0f, 1f))
+                                        }
+                                    },
+                                    onValueChangeFinished = {
+                                        updateSettings { it }
                                     },
                                     enabled = settings.soundEnabled,
                                     modifier = Modifier.testTag("reaction_volume_slider")
@@ -273,7 +278,7 @@ fun ReactionSettingsScreen(
                                     }
                                     Switch(
                                         checked = isOn,
-                                        enabled = settings.animationsEnabled,
+                                        enabled = settings.animationsEnabled || settings.soundEnabled,
                                         onCheckedChange = { checked ->
                                             updateSettings { s ->
                                                 val updated = s.enabledEmojis.toMutableMap().apply { put(key, checked) }

@@ -79,9 +79,18 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+import com.example.group.GroupStores
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.FilterChip
+
 private enum class GalleryTab(val label: String) {
     PHOTOS("Photos"),
     VIDEOS("Videos"),
+    AUDIO("Audio"),
     DOCUMENTS("Documents"),
     FILES("Files"),
     LINKS("Links")
@@ -126,22 +135,37 @@ fun ChatMediaGalleryScreen(
     val messagesState by viewModel.messagesState.collectAsStateWithLifecycle()
     val chatState by viewModel.chatState.collectAsStateWithLifecycle()
     val downloadMap by MediaDownloadHelper.downloadStates.collectAsStateWithLifecycle()
+    val storeRev by GroupStores.revision.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableStateOf(GalleryTab.PHOTOS) }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var onlyFavourites by remember { mutableStateOf(false) }
+    var selectedSender by remember { mutableStateOf<String?>(null) }
     var viewingMedia by remember { mutableStateOf<ChatMessage?>(null) }
 
     BackHandler(onBack = onBack)
 
+    val chatId = (chatState as? UiState.Success)?.data?.id.orEmpty()
+    val favIds = remember(chatId, storeRev) { GroupStores.getFavouriteMedia(context, chatId) }
     val allMessages = (messagesState as? UiState.Success)?.data.orEmpty().filter { !it.deleted }
     val chatTitle = (chatState as? UiState.Success)?.data?.title.orEmpty().ifBlank { "Media Gallery" }
+    val totalStorageBytes = remember(allMessages) {
+        allMessages.sumOf { it.fileSizeBytes.coerceAtLeast(0L) }
+    }
+    val allSenders = remember(allMessages) {
+        allMessages.filter { it.messageType in listOf("image", "video", "voice", "file", "document") }
+            .mapNotNull { it.senderName.takeIf(String::isNotBlank) }.distinct().take(8)
+    }
 
     val photos = remember(allMessages) {
         allMessages.filter { it.messageType == "image" }.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
     }
     val videos = remember(allMessages) {
         allMessages.filter { it.messageType == "video" }.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+    }
+    val audios = remember(allMessages) {
+        allMessages.filter { it.messageType == "voice" }.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
     }
     val documents = remember(allMessages) {
         allMessages.filter { isDocumentMessage(it) }.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
@@ -158,11 +182,14 @@ fun ChatMediaGalleryScreen(
 
     val query = searchQuery.trim().lowercase()
     val matchesQuery: (ChatMessage) -> Boolean = { msg ->
-        query.isBlank() ||
+        val favOk = !onlyFavourites || msg.id in favIds
+        val senderOk = selectedSender == null || msg.senderName == selectedSender
+        val textOk = query.isBlank() ||
             msg.fileName.lowercase().contains(query) ||
             msg.text.lowercase().contains(query) ||
             msg.senderName.lowercase().contains(query) ||
             msg.mediaMimeType.lowercase().contains(query)
+        favOk && senderOk && textOk
     }
 
     Scaffold(
@@ -227,6 +254,34 @@ fun ChatMediaGalleryScreen(
                 )
             }
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Storage: ${MediaAttachmentHelper.formatFileSize(totalStorageBytes)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold
+                )
+                FilterChip(
+                    selected = onlyFavourites,
+                    onClick = { onlyFavourites = !onlyFavourites },
+                    label = { Text("Favourites") }
+                )
+                allSenders.forEach { sender ->
+                    FilterChip(
+                        selected = selectedSender == sender,
+                        onClick = { selectedSender = if (selectedSender == sender) null else sender },
+                        label = { Text(sender, maxLines = 1) }
+                    )
+                }
+            }
+
             ScrollableTabRow(
                 selectedTabIndex = selectedTab.ordinal,
                 edgePadding = 12.dp
@@ -235,6 +290,7 @@ fun ChatMediaGalleryScreen(
                     val count = when (tab) {
                         GalleryTab.PHOTOS -> photos.size
                         GalleryTab.VIDEOS -> videos.size
+                        GalleryTab.AUDIO -> audios.size
                         GalleryTab.DOCUMENTS -> documents.size
                         GalleryTab.FILES -> otherFiles.size
                         GalleryTab.LINKS -> linkItems.size
@@ -441,6 +497,57 @@ fun ChatMediaGalleryScreen(
                                                 onOpen = { done -> MediaDownloadHelper.openDownloadedFile(context, done) },
                                                 onShare = { done -> MediaDownloadHelper.shareDownloadedFile(context, done) }
                                             )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                GalleryTab.AUDIO -> {
+                    val filtered = audios.filter(matchesQuery)
+                    if (filtered.isEmpty()) {
+                        EmptyGalleryState("No voice notes or audio shared yet.")
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(filtered, key = { it.id }) { msg ->
+                                val isFav = msg.id in favIds
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Audiotrack, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(msg.senderName.ifBlank { "Voice Note" }, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                            val dur = MediaAttachmentHelper.formatDuration(msg.mediaDurationMs)
+                                            val sizeStr = if (msg.fileSizeBytes > 0L) " • ${MediaAttachmentHelper.formatFileSize(msg.fileSizeBytes)}" else ""
+                                            Text("Voice $dur$sizeStr", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        IconButton(onClick = { GroupStores.toggleFavouriteMedia(context, chatId, msg.id) }) {
+                                            Icon(
+                                                imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                                                contentDescription = "Toggle favourite",
+                                                tint = if (isFav) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        IconButton(onClick = {
+                                            scope.launch {
+                                                MediaDownloadHelper.saveVoiceMessage(context, msg)
+                                                    .onSuccess { Toast.makeText(context, "Saved audio to $it", Toast.LENGTH_SHORT).show() }
+                                                    .onFailure { Toast.makeText(context, it.localizedMessage ?: "Download failed", Toast.LENGTH_SHORT).show() }
+                                            }
+                                        }) {
+                                            Icon(Icons.Filled.Download, contentDescription = "Download audio", tint = MaterialTheme.colorScheme.primary)
                                         }
                                     }
                                 }

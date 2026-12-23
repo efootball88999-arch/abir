@@ -87,9 +87,10 @@ object ChatAiTranslator {
             },
             systemInstruction = content {
                 text(
-                    "You are a strict chat translator. The user prompt specifies the exact TARGET language to translate into. " +
-                        "Auto-detect the source language of the text (including Bengali script, English, or Banglish/romanized Bengali). " +
-                        "ALWAYS translate the text INTO the specified TARGET language. NEVER invert the direction and NEVER treat the target language label as the source language. " +
+                    "You are an expert, natural chat translator supporting Bengali, English, Banglish (romanized Bengali written in English letters), Hindi, Arabic, and global languages. " +
+                        "The user prompt specifies the exact TARGET language to translate into. " +
+                        "Auto-detect the source language carefully, including informal Banglish with typos or shorthand (for example: 'Ami valo achi' = 'I am fine', 'kmn aso' = 'How are you?', 'tumi kothay' = 'Where are you?', 'kal dekha hobe' = 'See you tomorrow'). " +
+                        "ALWAYS translate the TRUE intended meaning INTO the specified TARGET language. NEVER invert the direction, NEVER echo Banglish verbatim when targeting English or Bengali. " +
                         "Preserve emojis, names, links, and numbers. Output ONLY the final translated text with no quotes, labels, or explanations."
                 )
             }
@@ -195,22 +196,29 @@ object ChatAiTranslator {
         }
 
         // Fast path: repeated phrase cache (<1ms).
-        val cacheKey = "v2|${targetLang.code}|$cleaned"
+        val cacheKey = "v3|${targetLang.code}|$cleaned"
         synchronized(cache) {
             cache.get(cacheKey)?.let { return Result.success(it) }
         }
 
         return withContext(Dispatchers.IO) {
             val hasBengaliScript = cleaned.any { it in '\u0980'..'\u09FF' }
+            val banglishDetected = !hasBengaliScript && looksLikeBanglish(cleaned)
             val explicitSourceHint = when {
                 hasBengaliScript && targetLang != ChatTranslateLanguage.BN -> "from Bengali "
+                banglishDetected -> "from Banglish (romanized Bengali) "
                 cleaned.any { it in '\u0900'..'\u097F' } && targetLang != ChatTranslateLanguage.HI -> "from Hindi "
                 cleaned.any { it in '\u0600'..'\u06FF' } && targetLang != ChatTranslateLanguage.AR && targetLang != ChatTranslateLanguage.UR -> "from Arabic "
                 else -> ""
             }
             if (!isCloudBypassed()) {
-                val prompt = "Translate the text inside the triple quotes ${explicitSourceHint}INTO ${targetLang.englishName} (${targetLang.nativeLabel}). " +
-                    "Output ONLY the ${targetLang.englishName} translation.\n\"\"\"$cleaned\"\"\""
+                val banglishNote = if (banglishDetected) {
+                    " Note: The text may be informal Banglish with phonetic spelling or typos. Interpret the true Bengali meaning first."
+                } else {
+                    ""
+                }
+                val prompt = "Translate the text inside the triple quotes ${explicitSourceHint}INTO ${targetLang.englishName} (${targetLang.nativeLabel})." +
+                    "$banglishNote Output ONLY the ${targetLang.englishName} translation.\n\"\"\"$cleaned\"\"\""
                 try {
                     val translated = cleanOutput(runTranslation(prompt))
                     if (translated.isNotBlank() && !isOutputInWrongScript(cleaned, translated, targetLang)) {
@@ -279,4 +287,24 @@ object ChatAiTranslator {
         }
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
+
+    private fun looksLikeBanglish(text: String): Boolean {
+        val tokens = text.lowercase()
+            .split(Regex("[^a-z]+"))
+            .filter { it.length >= 2 }
+        if (tokens.isEmpty()) return false
+        return tokens.any { it in BANGLISH_MARKERS }
+    }
+
+    private val BANGLISH_MARKERS = setOf(
+        "ami", "tumi", "apni", "amra", "tomra", "apnara", "valo", "bhalo", "achi", "acho", "achen",
+        "aso", "ase", "kemon", "kmn", "kothay", "kothai", "khabar", "kheyecho", "khaicho", "korcho",
+        "korso", "kori", "korbo", "korte", "jabo", "jabe", "jacchi", "asche", "aschi", "ashbo",
+        "dekha", "hobe", "hoy", "hoche", "hocche", "bolbo", "bolo", "bolchi", "bolte", "shuno",
+        "dorkar", "lagbe", "parbo", "pari", "parina", "parchina", "jano", "jani", "janina", "kisu",
+        "kichu", "onek", "beshi", "ektu", "ekhon", "akhon", "kal", "kalke", "ajke", "aaj", "por",
+        "pore", "age", "agey", "sathe", "shathe", "jonno", "theke", "kache", "baire", "basa",
+        "basha", "bari", "taka", "kotha", "bhai", "vai", "apu", "baba", "maa", "bondhu", "dost",
+        "tomar", "amar", "tar", "oder", "koto", "kobe", "keno", "kintu", "taile", "tahole", "thik"
+    )
 }

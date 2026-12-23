@@ -149,12 +149,24 @@ val LocalBartaColors = staticCompositionLocalOf {
     )
 }
 
-// Unified single radius scale matching the Liquid Glass Kit reference
+/**
+ * Centralized pop-up shape token used across every AlertDialog, Dialog,
+ * ModalBottomSheet, DropdownMenu, and DatePickerDialog in the app — ensuring
+ * a crisp square silhouette with subtle rounded corners matching the app theme.
+ */
+object AppPopupShape {
+    val CornerRadius = 8.dp
+    val Dialog = RoundedCornerShape(CornerRadius)
+    val Sheet = RoundedCornerShape(topStart = CornerRadius, topEnd = CornerRadius)
+    val Menu = RoundedCornerShape(CornerRadius)
+}
+
+// Unified square-with-subtle-rounding shape scale so all current & future Material 3 pop-ups match
 private val AlaapShapes = Shapes(
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(24.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(999.dp)
+    small = RoundedCornerShape(AppPopupShape.CornerRadius),
+    medium = RoundedCornerShape(AppPopupShape.CornerRadius),
+    large = RoundedCornerShape(AppPopupShape.CornerRadius),
+    extraLarge = RoundedCornerShape(AppPopupShape.CornerRadius)
 )
 
 @Composable

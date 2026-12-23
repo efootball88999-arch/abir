@@ -691,7 +691,8 @@ private fun SignInContent(
                         }
                         DropdownMenu(
                             expanded = showDialMenu,
-                            onDismissRequest = { showDialMenu = false }
+                            onDismissRequest = { showDialMenu = false },
+                            shape = com.example.ui.theme.AppPopupShape.Menu
                         ) {
                             DIAL_CODES.forEach { item ->
                                 DropdownMenuItem(
@@ -894,6 +895,7 @@ private fun SignInContent(
                 keyboardController?.hide()
                 showResetDialog = false
             },
+            shape = com.example.ui.theme.AppPopupShape.Dialog,
             title = { Text(stringResource(R.string.auth_forgot_password_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -178,7 +178,8 @@ object PipNotificationHelper {
         context: Context,
         callId: String,
         callerName: String,
-        isVideo: Boolean
+        isVideo: Boolean,
+        isPrivateSecretCall: Boolean = false
     ) {
         val settings = AppSettingsStore.settings.value
         if (!settings.callAlertsEnabled || !hasNotificationPermission(context)) return
@@ -209,19 +210,28 @@ object PipNotificationHelper {
         val answerPending = PendingIntent.getActivity(context, notifId + 1, answerIntent, flags)
         val declinePending = PendingIntent.getActivity(context, notifId + 2, declineIntent, flags)
 
-        val bodyText = if (isVideo) {
-            localized.getString(R.string.notif_incoming_video_call)
+        val displayTitle = if (isPrivateSecretCall) {
+            "Private Call"
         } else {
-            localized.getString(R.string.notif_incoming_audio_call)
+            callerName.ifBlank { "PipVoice" }
+        }
+        val bodyText = when {
+            isPrivateSecretCall && isVideo -> "Encrypted private video call"
+            isPrivateSecretCall -> "Encrypted private voice call"
+            isVideo -> localized.getString(R.string.notif_incoming_video_call)
+            else -> localized.getString(R.string.notif_incoming_audio_call)
         }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_CALLS)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(callerName.ifBlank { "PipVoice" })
+            .setContentTitle(displayTitle)
             .setContentText(bodyText)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(
+                if (isPrivateSecretCall) NotificationCompat.VISIBILITY_PRIVATE
+                else NotificationCompat.VISIBILITY_PUBLIC
+            )
             .setOngoing(true)
             .setAutoCancel(true)
             .setFullScreenIntent(openPending, true)

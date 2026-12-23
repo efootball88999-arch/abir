@@ -191,11 +191,10 @@ fun CallScreen(
         }
     }
 
-    LaunchedEffect(viewModel) {
-        viewModel.callFinished.collect {
-            onCallFinished()
-        }
-    }
+    val dataUsage by viewModel.dataUsage.collectAsStateWithLifecycle()
+    val appSettingsGlobal by AppSettingsStore.settings.collectAsStateWithLifecycle()
+    var showDataReportDialog by remember { mutableStateOf(false) }
+    var finishDispatched by remember { mutableStateOf(false) }
 
     val activeSession = (callState as? UiState.Success)?.data
     val isTerminal = activeSession?.status in listOf(
@@ -204,12 +203,92 @@ fun CallScreen(
         CallStatus.MISSED.raw
     )
 
+    val latestActiveSession by rememberUpdatedState(activeSession)
+    val latestElapsedSeconds by rememberUpdatedState(elapsedSeconds)
+    val latestDataUsage by rememberUpdatedState(dataUsage)
+    val latestShowDataUsage by rememberUpdatedState(appSettingsGlobal.showCallDataUsage)
+
+    fun handleCallComplete() {
+        if (finishDispatched) return
+        val shouldShowReport = latestActiveSession?.kind() == CallKind.VIDEO &&
+            latestShowDataUsage &&
+            (latestElapsedSeconds > 0 || latestDataUsage.totalBytes > 0L)
+        finishDispatched = true
+        if (shouldShowReport) {
+            showDataReportDialog = true
+        } else {
+            onCallFinished()
+        }
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.callFinished.collect {
+            handleCallComplete()
+        }
+    }
+
     LaunchedEffect(isTerminal) {
         if (isTerminal) {
             viewModel.stopObservingRelayVideo()
-            delay(1100L)
-            onCallFinished()
+            if (!finishDispatched) {
+                delay(900L)
+                handleCallComplete()
+            }
         }
+    }
+
+    if (showDataReportDialog) {
+        val mins = elapsedSeconds / 60
+        val secs = elapsedSeconds % 60
+        val isSecretReport = activeSession?.chatId?.startsWith(com.example.data.BartaRepository.SECRET_CALL_CHAT_PREFIX) == true
+        AlertDialog(
+            onDismissRequest = {
+                showDataReportDialog = false
+                onCallFinished()
+            },
+            shape = com.example.ui.theme.AppPopupShape.Dialog,
+            title = {
+                Text(
+                    text = if (isSecretReport) "Private Call Data Report" else "Video Call Data Report",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Total Used", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = com.example.viewmodel.CallDataUsage.formatMb(dataUsage.totalBytes),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("↑ Uploaded", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(com.example.viewmodel.CallDataUsage.formatMb(dataUsage.uploadBytes), fontWeight = FontWeight.SemiBold)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("↓ Downloaded", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(com.example.viewmodel.CallDataUsage.formatMb(dataUsage.downloadBytes), fontWeight = FontWeight.SemiBold)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Duration", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(String.format(java.util.Locale.US, "%d:%02d", mins, secs), fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDataReportDialog = false
+                        onCallFinished()
+                    },
+                    modifier = Modifier.testTag("call_data_report_done_btn")
+                ) {
+                    Text("Done")
+                }
+            }
+        )
     }
 
     BackHandler(enabled = !isMinimized && !isInPipMode) {
@@ -659,6 +738,21 @@ private fun ActiveCallContent(
         engine.videoQualityLabel.collect { videoQualityLabel = it }
     }
 
+    // Poll real-time WebRTC RTP data usage every 1 second during video/audio calls
+    val liveDataUsage by viewModel.dataUsage.collectAsStateWithLifecycle()
+    var expandDataHud by remember { mutableStateOf(false) }
+    LaunchedEffect(webrtcEngine, isCallConnected) {
+        val engine = webrtcEngine ?: return@LaunchedEffect
+        while (isActive && isCallConnected) {
+            runCatching {
+                engine.queryDataUsageBytes { up, down ->
+                    viewModel.updateWebRtcDataUsage(up, down)
+                }
+            }
+            delay(1000L)
+        }
+    }
+
     // Apply WebRTC signaling messages (offer / answer)
     LaunchedEffect(webrtcEngine, call.offerSdp, call.answerSdp) {
         val engine = webrtcEngine ?: return@LaunchedEffect
@@ -1013,6 +1107,65 @@ private fun ActiveCallContent(
 
         // --- Clean Video Call Mode: zero text overlays by default; tap for icon-only controls ---
         if (isCleanVideoMode) {
+            val isSecretCall = call.chatId.startsWith(com.example.data.BartaRepository.SECRET_CALL_CHAT_PREFIX)
+            // Compact real-time Data Usage HUD pill in top-end corner (toggleable from Settings or tap)
+            if (appSettings.showCallDataUsage) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.56f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(top = 12.dp, end = 12.dp)
+                        .border(0.75.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(14.dp))
+                        .clickable { expandDataHud = !expandDataHud }
+                        .testTag("call_data_usage_hud")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        horizontalAlignment = Alignment.End
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (isSecretCall) {
+                                Icon(
+                                    imageVector = Icons.Filled.Shield,
+                                    contentDescription = "Encrypted private call",
+                                    tint = Color(0xFF2CE0D5),
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            }
+                            Text(
+                                text = com.example.viewmodel.CallDataUsage.formatMb(liveDataUsage.totalBytes),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (expandDataHud) {
+                            Text(
+                                text = "↑${com.example.viewmodel.CallDataUsage.formatMb(liveDataUsage.uploadBytes)}  ↓${com.example.viewmodel.CallDataUsage.formatMb(liveDataUsage.downloadBytes)}",
+                                color = Color.White.copy(alpha = 0.85f),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            Text(
+                                text = "Hide HUD",
+                                color = Color(0xFF93C5FD),
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .clickable {
+                                        AppSettingsStore.update(context) {
+                                            it.copy(showCallDataUsage = false)
+                                        }
+                                    }
+                            )
+                        }
+                    }
+                }
+            }
             if (!hasMicPermission || !hasCameraPermission) {
                 Surface(
                     color = Color.Black.copy(alpha = 0.72f),
@@ -1772,7 +1925,7 @@ private fun ActiveCallContent(
     if (showResolutionDialog) {
         AlertDialog(
             onDismissRequest = { showResolutionDialog = false },
-            shape = RectangleShape,
+            shape = com.example.ui.theme.AppPopupShape.Dialog,
             title = { Text(stringResource(R.string.settings_video_resolution)) },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -1816,7 +1969,7 @@ private fun ActiveCallContent(
     if (showPrivacyDialog) {
         AlertDialog(
             onDismissRequest = { showPrivacyDialog = false },
-            shape = RectangleShape,
+            shape = com.example.ui.theme.AppPopupShape.Dialog,
             title = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1919,7 +2072,7 @@ private fun ActiveCallContent(
         val candidates = availableContacts.filter { (uid, _) -> uid !in call.memberUids }
         AlertDialog(
             onDismissRequest = { showAddParticipantDialog = false },
-            shape = RectangleShape,
+            shape = com.example.ui.theme.AppPopupShape.Dialog,
             title = { Text(stringResource(R.string.call_add_person_title)) },
             text = {
                 if (candidates.isEmpty()) {

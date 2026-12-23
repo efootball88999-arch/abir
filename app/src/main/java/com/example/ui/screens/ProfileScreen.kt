@@ -990,6 +990,7 @@ fun ProfileScreen(
         val datePickerState = rememberDatePickerState()
         DatePickerDialog(
             onDismissRequest = { showProfileDobPicker = false },
+            shape = com.example.ui.theme.AppPopupShape.Dialog,
             confirmButton = {
                 TextButton(
                     onClick = {

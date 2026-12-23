@@ -109,6 +109,7 @@ import com.example.model.formatLastActiveLabel
 import com.example.settings.PrivacySecurityStore
 import com.example.ui.components.BartaAvatar
 import com.example.ui.components.FullScreenMediaViewerDialog
+import com.example.ui.components.GroupInfoHubSection
 import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.ProfileQrCodeDialog
 import com.example.ui.theme.LocalBartaColors
@@ -150,6 +151,7 @@ fun ProfileChatInfoScreen(
 
     val chatState by chatViewModel.chatState.collectAsStateWithLifecycle()
     val messagesState by chatViewModel.messagesState.collectAsStateWithLifecycle()
+    val foldedGroupState by chatViewModel.foldedGroupState.collectAsStateWithLifecycle()
     val privacyConfig by PrivacySecurityStore.config.collectAsStateWithLifecycle()
     val blockedUsers by remember(currentUserId) {
         accountRepository.observeBlockedUsers(currentUserId)
@@ -387,7 +389,23 @@ fun ProfileChatInfoScreen(
                         }
                     }
 
-                    // Primary Section Tabs
+                    // Group Chats render the full upgraded 4-tab Group Info Hub
+                    if (chat != null && chat.kind() == ChatKind.GROUP) {
+                        item {
+                            GroupInfoHubSection(
+                                chat = chat,
+                                currentUserId = currentUserId,
+                                messages = messages,
+                                contacts = allContacts,
+                                folded = foldedGroupState,
+                                chatViewModel = chatViewModel,
+                                onOpenMediaGallery = onOpenMediaGallery,
+                                onOpenCustomizeChat = onOpenCustomizeChat,
+                                onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                            )
+                        }
+                    } else {
+                    // Primary Section Tabs (1-on-1 Direct / Self Chats)
                     item {
                         TabRow(selectedTabIndex = selectedTab) {
                             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Overview") })
@@ -814,6 +832,7 @@ fun ProfileChatInfoScreen(
                             }
                         }
                     }
+                    } // end else (non-group chats)
                 }
             }
         }
@@ -834,7 +853,7 @@ fun ProfileChatInfoScreen(
         val reasons = listOf("Spam or Harassment", "Impersonation", "Inappropriate Content", "Scam or Fraud")
         AlertDialog(
             onDismissRequest = { showReportDialog = false },
-            shape = RectangleShape,
+            shape = com.example.ui.theme.AppPopupShape.Dialog,
             title = { Text("Report $title", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -886,7 +905,7 @@ fun ProfileChatInfoScreen(
     if (showClearDialog && chat != null) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
-            shape = RectangleShape,
+            shape = com.example.ui.theme.AppPopupShape.Dialog,
             title = { Text("Clear Chat?", fontWeight = FontWeight.Bold) },
             text = { Text("All messages before right now will be cleared from your view.") },
             confirmButton = {

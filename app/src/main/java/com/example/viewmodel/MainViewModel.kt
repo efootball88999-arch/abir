@@ -146,9 +146,10 @@ class MainViewModel(
     val unreadCountsByChatId: StateFlow<Map<String, Int>> = allChatsState
         .map { state ->
             (state as? UiState.Success)?.data
+                ?.filter { it.lastMessageSenderId.isNotBlank() && it.lastMessageSenderId != currentUserId }
                 ?.map { it.id }
                 ?.distinct()
-                ?.take(30)
+                ?.take(15)
                 .orEmpty()
         }
         .distinctUntilChanged()

@@ -471,7 +471,8 @@ fun CreateAccountForm(
                                 }
                                 DropdownMenu(
                                     expanded = showDialMenu,
-                                    onDismissRequest = { showDialMenu = false }
+                                    onDismissRequest = { showDialMenu = false },
+                                    shape = com.example.ui.theme.AppPopupShape.Menu
                                 ) {
                                     DIAL_CODES.forEach { item ->
                                         DropdownMenuItem(
@@ -986,7 +987,7 @@ fun CreateAccountForm(
                 dismissKeyboard()
                 showDatePicker = false
             },
-            shape = RectangleShape,
+            shape = com.example.ui.theme.AppPopupShape.Dialog,
             modifier = Modifier.testTag("signup_dob_dialog"),
             confirmButton = {
                 TextButton(

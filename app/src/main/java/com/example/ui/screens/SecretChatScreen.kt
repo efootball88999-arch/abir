@@ -115,10 +115,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Videocam
 import com.example.R
 import com.example.media.VoiceNoteRecorder
+import com.example.model.CallKind
 import com.example.secret.DecryptedSecretMessage
 import com.example.ui.components.BlinkingEyeSeenIcon
+import com.example.ui.components.SwipeToReplyBox
 import com.example.ui.components.formatMessageTimeOnly
 import com.example.viewmodel.SecretChatViewModel
 import com.example.viewmodel.SecretVaultEvent
@@ -142,6 +146,7 @@ private val VaultMutedText = Color(0xFFB4C6DF)
 fun SecretChatScreen(
     currentUserId: String,
     viewModel: SecretChatViewModel,
+    onOpenSecretCall: (String) -> Unit = {},
     onExit: () -> Unit
 ) {
     val context = LocalContext.current
@@ -157,6 +162,8 @@ fun SecretChatScreen(
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
     val draftText by viewModel.draftText.collectAsStateWithLifecycle()
+    val replyingTo by viewModel.replyingTo.collectAsStateWithLifecycle()
+    val isStartingCall by viewModel.isStartingCall.collectAsStateWithLifecycle()
 
     var showMoreMenu by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
@@ -201,14 +208,8 @@ fun SecretChatScreen(
     // Rule #8: Auto-lock on hardware/gesture Back press
     BackHandler { lockAndExit() }
 
-    // Respect the user's Screenshot Protection setting instead of clearing FLAG_SECURE unconditionally.
+    // FLAG_SECURE is managed centrally by MainActivity from PrivacySecurityStore to prevent desync.
     DisposableEffect(context) {
-        val window = (context as? Activity)?.window
-        if (com.example.settings.PrivacySecurityStore.config.value.screenshotProtectionEnabled) {
-            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        } else {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
         onDispose {
             stopVoicePlayback()
             voiceRecorder.stopAndDiscard()
@@ -424,6 +425,38 @@ fun SecretChatScreen(
                 },
                 actions = {
                     IconButton(
+                        enabled = !isStartingCall,
+                        onClick = {
+                            isExternalPickerActive = true
+                            viewModel.startSecretCall(CallKind.AUDIO) { callId ->
+                                onOpenSecretCall(callId)
+                            }
+                        },
+                        modifier = Modifier.testTag("secret_audio_call_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Call,
+                            contentDescription = "Private audio call",
+                            tint = VaultAccent
+                        )
+                    }
+                    IconButton(
+                        enabled = !isStartingCall,
+                        onClick = {
+                            isExternalPickerActive = true
+                            viewModel.startSecretCall(CallKind.VIDEO) { callId ->
+                                onOpenSecretCall(callId)
+                            }
+                        },
+                        modifier = Modifier.testTag("secret_video_call_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Videocam,
+                            contentDescription = "Private video call",
+                            tint = VaultAccent
+                        )
+                    }
+                    IconButton(
                         onClick = { lockAndExit() },
                         modifier = Modifier.testTag("secret_lock_now_button")
                     ) {
@@ -447,7 +480,7 @@ fun SecretChatScreen(
                             DropdownMenu(
                                 expanded = showMoreMenu,
                                 onDismissRequest = { showMoreMenu = false },
-                                shape = RectangleShape
+                                shape = com.example.ui.theme.AppPopupShape.Menu
                             ) {
                                 DropdownMenuItem(
                                     leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null) },
@@ -552,18 +585,83 @@ fun SecretChatScreen(
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                items(messages, key = { it.id }) { msg ->
+                                items(
+                                    items = messages,
+                                    key = { it.id },
+                                    contentType = { it.mediaType }
+                                ) { msg ->
                                     val isMine = msg.senderId == currentUserId
                                     val isSeen = isMine && msg.readByUids.any { it != currentUserId }
-                                    SecretMessageBubble(
-                                        msg = msg,
-                                        isMine = isMine,
-                                        isSeen = isSeen,
-                                        isPlayingVoice = playingVoiceId == msg.id,
-                                        onOpenMedia = { handleMediaOpen(msg) },
-                                        onDelete = if (isMine) { { viewModel.deleteMessage(msg) } } else null
-                                    )
+                                    SwipeToReplyBox(
+                                        enabled = !msg.deleted && !msg.decryptionFailed,
+                                        iconTint = VaultBgTop,
+                                        badgeColor = VaultAccent,
+                                        onReply = { viewModel.setReplyTarget(msg) }
+                                    ) {
+                                        SecretMessageBubble(
+                                            msg = msg,
+                                            isMine = isMine,
+                                            isSeen = isSeen,
+                                            isPlayingVoice = playingVoiceId == msg.id,
+                                            onOpenMedia = { handleMediaOpen(msg) },
+                                            onDelete = if (isMine) { { viewModel.deleteMessage(msg) } } else null
+                                        )
+                                    }
                                 }
+                            }
+                        }
+                    }
+                }
+
+                // Private Reply Preview Banner
+                replyingTo?.let { target ->
+                    Surface(
+                        color = VaultSurface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(30.dp)
+                                    .background(VaultAccent, RoundedCornerShape(2.dp))
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Replying to ${target.senderName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = VaultAccent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = when (target.mediaType) {
+                                        "image" -> "📷 Photo"
+                                        "video" -> "🎥 Video"
+                                        "voice" -> "🎤 Voice message"
+                                        "file" -> "📎 ${target.fileName.ifBlank { "File" }}"
+                                        else -> target.text.substringAfter("» ", target.text)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = VaultMutedText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { viewModel.setReplyTarget(null) },
+                                modifier = Modifier.testTag("secret_cancel_reply_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Cancel reply",
+                                    tint = VaultMutedText
+                                )
                             }
                         }
                     }
@@ -724,7 +822,7 @@ fun SecretChatScreen(
     if (showAttachSheet) {
         ModalBottomSheet(
             onDismissRequest = { showAttachSheet = false },
-            shape = RectangleShape,
+            shape = com.example.ui.theme.AppPopupShape.Sheet,
             containerColor = VaultSurface
         ) {
             Column(
@@ -1098,7 +1196,7 @@ private fun SecretMessageBubble(
     if (showDeleteConfirm && onDelete != null) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            shape = RectangleShape,
+            shape = com.example.ui.theme.AppPopupShape.Dialog,
             title = { Text(stringResource(R.string.secret_delete_title)) },
             text = { Text(stringResource(R.string.secret_delete_confirm)) },
             confirmButton = {
@@ -1159,7 +1257,7 @@ private fun SecretPinChangeDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RectangleShape,
+        shape = com.example.ui.theme.AppPopupShape.Dialog,
         containerColor = VaultSurface,
         titleContentColor = Color.White,
         textContentColor = VaultMutedText,

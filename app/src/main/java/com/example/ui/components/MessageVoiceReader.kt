@@ -25,7 +25,7 @@ class MessageVoiceReader(context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
     private var ready = false
-    private var pending: Pair<String, String>? = null
+    private var pending: Triple<String, String, String>? = null
 
     private val _playingMessageId = MutableStateFlow<String?>(null)
     val playingMessageId: StateFlow<String?> = _playingMessageId.asStateFlow()
@@ -35,7 +35,8 @@ class MessageVoiceReader(context: Context) {
             tts = TextToSpeech(appContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
                     val engine = tts
-                    engine?.setSpeechRate(0.98f)
+                    engine?.setSpeechRate(0.95f)
+                    engine?.setPitch(1.0f)
                     engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
                             mainHandler.post { _playingMessageId.value = utteranceId }
@@ -70,7 +71,7 @@ class MessageVoiceReader(context: Context) {
                     val queued = pending
                     pending = null
                     if (queued != null) {
-                        speakInternal(queued.first, queued.second)
+                        speakInternal(queued.first, queued.second, queued.third)
                     }
                 } else {
                     Log.w(TAG, "TextToSpeech init failed with status=$status")
@@ -90,7 +91,7 @@ class MessageVoiceReader(context: Context) {
         }
         val engine = tts ?: return false
         if (!ready) {
-            pending = messageId to cleaned
+            pending = Triple(messageId, cleaned, preferredLangCode)
             _playingMessageId.value = messageId
             return true
         }

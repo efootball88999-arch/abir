@@ -222,7 +222,7 @@ fun NewChatBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        shape = RectangleShape
+        shape = com.example.ui.theme.AppPopupShape.Sheet
     ) {
         Column(
             modifier = Modifier
@@ -371,7 +371,7 @@ fun CreateGroupBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        shape = RectangleShape
+        shape = com.example.ui.theme.AppPopupShape.Sheet
     ) {
         Column(
             modifier = Modifier
@@ -483,7 +483,7 @@ fun AddContactDialog(
     var handle by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RectangleShape,
+        shape = com.example.ui.theme.AppPopupShape.Dialog,
         icon = { Icon(Icons.Filled.PersonAdd, contentDescription = null) },
         title = { Text(stringResource(R.string.contacts_add_button)) },
         text = {

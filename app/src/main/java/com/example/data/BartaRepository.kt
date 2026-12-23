@@ -104,14 +104,17 @@ class BartaRepository(
                 .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .count { msg ->
-                            !msg.deleted &&
-                                msg.messageType != "system" &&
-                                msg.senderId.isNotBlank() &&
-                                msg.senderId != uid &&
-                                uid !in msg.readByUids
+                    snapshot.documents.count { doc ->
+                        val deleted = doc.getBoolean("deleted") == true
+                        val type = doc.getString("messageType").orEmpty()
+                        val senderId = doc.getString("senderId").orEmpty()
+                        val readBy = (doc.get("readByUids") as? List<*>) ?: emptyList<Any?>()
+                        if (deleted || type == "system" || senderId.isBlank() || senderId == uid) {
+                            false
+                        } else {
+                            !readBy.contains(uid)
                         }
+                    }
                 }
                 .catch { emit(0) }
         )
@@ -175,6 +178,7 @@ class BartaRepository(
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filterNot { it.chatId.startsWith(SECRET_CALL_CHAT_PREFIX) }
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .logFirestoreErrors(uid, OperationType.LIST, path)
@@ -1035,6 +1039,131 @@ class BartaRepository(
         }
     }
 
+    suspend fun updateGroupTitleAndMembers(
+        chatId: String,
+        newTitle: String? = null,
+        newMemberUids: List<String>? = null
+    ): Result<Unit> {
+        val chatRef = db.collection("chats").document(chatId)
+        return try {
+            requireUserId()
+            val updates = mutableMapOf<String, Any>(
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (newTitle != null) {
+                val cleanTitle = newTitle.trim().take(60)
+                if (cleanTitle.isBlank()) {
+                    return Result.failure(IllegalArgumentException("Group name cannot be empty"))
+                }
+                updates["title"] = cleanTitle
+            }
+            if (newMemberUids != null) {
+                updates["memberUids"] = newMemberUids.distinct().take(20)
+            }
+            chatRef.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, chatRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleMuteChat(chat: Chat): Result<Unit> {
+        val chatRef = db.collection("chats").document(chat.id)
+        return try {
+            val uid = requireUserId()
+            val next = if (uid in chat.mutedByUids) chat.mutedByUids - uid else (chat.mutedByUids + uid).distinct().take(20)
+            chatRef.update(
+                mapOf(
+                    "mutedByUids" to next,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, chatRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateChatStyle(
+        chatId: String,
+        chatTheme: String? = null,
+        bubbleStyle: String? = null,
+        customNotifSound: String? = null
+    ): Result<Unit> {
+        val chatRef = db.collection("chats").document(chatId)
+        return try {
+            requireUserId()
+            val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+            if (chatTheme != null) updates["chatTheme"] = chatTheme.take(32)
+            if (bubbleStyle != null) updates["bubbleStyle"] = bubbleStyle.take(32)
+            if (customNotifSound != null) updates["customNotifSound"] = customNotifSound.take(48)
+            chatRef.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, chatRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendGroupPayloadMessage(
+        chat: Chat,
+        senderProfile: UserProfile,
+        encodedText: String,
+        previewText: String? = null
+    ): Result<Unit> {
+        val cleanText = encodedText.trim().take(2000)
+        if (cleanText.isBlank()) {
+            return Result.failure(IllegalArgumentException("Payload cannot be empty"))
+        }
+        val chatRef = db.collection("chats").document(chat.id)
+        val msgRef = chatRef.collection("messages").document()
+        return try {
+            val uid = requireUserId()
+            val senderName = senderProfile.displayName.ifBlank { "User" }.take(60)
+            val msgPayload = mapOf(
+                "chatId" to chat.id,
+                "senderId" to uid,
+                "senderName" to senderName,
+                "memberUids" to chat.memberUids.take(20),
+                "text" to cleanText,
+                "messageType" to "text",
+                "starredByUids" to emptyList<String>(),
+                "readByUids" to listOf(uid),
+                "edited" to false,
+                "deleted" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            msgRef.set(msgPayload).await()
+            if (!previewText.isNullOrBlank()) {
+                chatRef.update(
+                    mapOf(
+                        "lastMessageText" to previewText.take(500),
+                        "lastMessageSenderId" to uid,
+                        "lastMessageSenderName" to senderName,
+                        "lastMessageType" to "text",
+                        "lastMessageAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, msgRef.path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun sendChunkedMediaMessage(
         chatId: String,
         chatSnapshot: Chat?,
@@ -1568,6 +1697,56 @@ class BartaRepository(
         }
     }
 
+    /**
+     * Starts an isolated Secret Chat Audio/Video call.
+     * Uses `chatId = "secret_<id>"` and privacy-masked metadata so it NEVER leaks into
+     * regular chat messages or normal call history.
+     */
+    suspend fun startSecretCall(
+        secretChatId: String,
+        memberUids: List<String>,
+        callKind: CallKind
+    ): Result<String> {
+        val callRef = db.collection("calls").document()
+        return try {
+            val uid = requireUserId()
+            val sanitizedMembers = (memberUids + uid).filter { it.isNotBlank() }.distinct().take(20)
+            val peerUid = sanitizedMembers.firstOrNull { it != uid } ?: uid
+            val secretChatKey = (SECRET_CALL_CHAT_PREFIX + secretChatId)
+                .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+                .take(120)
+            val isVideo = callKind == CallKind.VIDEO
+            val payload = mapOf(
+                "chatId" to secretChatKey,
+                "callerId" to uid,
+                "callerName" to "Private Contact",
+                "callerColorHex" to "#0F766E",
+                "calleeId" to peerUid,
+                "calleeName" to "Private Contact",
+                "calleeColorHex" to "#0F766E",
+                "memberUids" to sanitizedMembers,
+                "callType" to callKind.raw,
+                "status" to CallStatus.RINGING.raw,
+                "callerMuted" to false,
+                "calleeMuted" to false,
+                "callerVideoOn" to isVideo,
+                "calleeVideoOn" to isVideo,
+                "durationSeconds" to 0,
+                "mediaMode" to "webrtc",
+                "privacyProtectionByUid" to mapOf(uid to true),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            callRef.set(payload).await()
+            Result.success(callRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, callRef.path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateCallState(
         callId: String,
         status: String? = null,
@@ -1715,6 +1894,10 @@ class BartaRepository(
         durationSeconds: Int,
         finalStatus: String
     ): Result<Unit> {
+        // Privacy rule: Secret Chat calls MUST NEVER be logged in normal chat history.
+        if (call.chatId.startsWith(SECRET_CALL_CHAT_PREFIX)) {
+            return Result.success(Unit)
+        }
         val chatRef = db.collection("chats").document(call.chatId)
         val msgRef = chatRef.collection("messages").document("call_${call.id}")
         return try {
@@ -2008,4 +2191,8 @@ class BartaRepository(
 
     private fun normalizeHandle(raw: String): String =
         raw.trim().lowercase().removePrefix("@").replace(Regex("[^a-z0-9_]"), "").take(40)
+
+    companion object {
+        const val SECRET_CALL_CHAT_PREFIX = "secret_"
+    }
 }

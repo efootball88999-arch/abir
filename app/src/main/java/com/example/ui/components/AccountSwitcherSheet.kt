@@ -108,6 +108,7 @@ fun AccountSwitcherSheet(
             if (!isSwitchingGoogle) onDismiss()
         },
         sheetState = sheetState,
+        shape = com.example.ui.theme.AppPopupShape.Sheet,
         containerColor = sheetBg,
         contentColor = textColor,
         modifier = Modifier.testTag("account_switcher_sheet")

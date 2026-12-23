@@ -129,6 +129,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.ai.ChatAiTranslator
+import com.example.secretsubgroup.GroupCodeChangeResult
+import com.example.secretsubgroup.GroupDeleteVerifyResult
+import com.example.secretsubgroup.GroupSecretCommand
+import com.example.secretsubgroup.SecretCodeValidator
+import com.example.secretsubgroup.SecretGroupJoinOutcome
+import com.example.secretsubgroup.SecretSubGroup
+import com.example.secretsubgroup.SecretSubGroupRepository
 import com.example.media.MediaAttachmentHelper
 import com.example.media.MediaDownloadHelper
 import com.example.media.MediaHint
@@ -170,7 +177,33 @@ import com.example.ui.components.VoiceMessageBubble
 import com.example.ui.components.fileIconForMimeOrName
 import com.example.ui.components.formatMessageTimeOnly
 import com.example.ui.components.resolveBubbleVisuals
+import com.example.ui.components.SwipeToReplyBox
+import com.example.ui.components.VoiceReviewTranslateDialog
 import com.example.ui.components.toVerticalAlignment
+import com.example.ui.components.EditHistoryDialog
+import com.example.ui.components.GroupAiAssistantSheet
+import com.example.ui.components.GroupAiResultDialog
+import com.example.ui.components.GroupRichCardBubble
+import com.example.ui.components.MentionSuggestionBar
+import com.example.ui.components.PhotoEditorDialog
+import com.example.ui.components.PinnedGroupBanner
+import com.example.ui.components.ReadByAndReactionsDialog
+import com.example.ui.components.RichPollBuilderDialog
+import com.example.ui.components.ScheduleMessageDialog
+import com.example.ui.components.SmartReplyChipBar
+import com.example.ui.components.ThreadRepliesSheet
+import com.example.group.GroupCodecPrefixes
+import com.example.group.GroupStores
+import com.example.group.MentionHelper
+import com.example.group.readableGroupPreview
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import com.example.ui.theme.LocalBartaColors
 import com.example.viewmodel.ChatViewModel
 import com.example.viewmodel.SecretUiPrompt
@@ -195,6 +228,9 @@ fun ChatRoomScreen(
     onBack: () -> Unit,
     onOpenCall: (String) -> Unit,
     onOpenSecretChat: (String) -> Unit = {},
+    onOpenSecretSubGroups: (String) -> Unit = {},
+    onOpenSecretSubGroupChat: (String) -> Unit = {},
+    secretSubGroupRepository: SecretSubGroupRepository? = null,
     onOpenCustomizeChat: () -> Unit = {},
     onOpenProfileInfo: () -> Unit = {},
     onOpenMediaGallery: () -> Unit = {},
@@ -215,6 +251,10 @@ fun ChatRoomScreen(
     val reactionSettings by ReactionSettingsStore.settings.collectAsStateWithLifecycle()
     val globalAppearance by ChatCustomizationStore.globalConfig.collectAsStateWithLifecycle()
     val chatOverrides by ChatCustomizationStore.perChatOverrides.collectAsStateWithLifecycle()
+    val foldedGroupState by viewModel.foldedGroupState.collectAsStateWithLifecycle()
+    val smartReplies by viewModel.smartReplies.collectAsStateWithLifecycle()
+    val groupAiState by viewModel.groupAiState.collectAsStateWithLifecycle()
+    val groupStoreRev by GroupStores.revision.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
@@ -245,6 +285,7 @@ fun ChatRoomScreen(
     var pendingCameraIsVideo by remember { mutableStateOf(false) }
     var secretUnlockPrompt by remember { mutableStateOf<SecretUiPrompt?>(null) }
     var secretDeleteConfirmPrompt by remember { mutableStateOf<SecretUiPrompt.ConfirmDelete?>(null) }
+    var pendingGroupDeleteTarget by remember { mutableStateOf<SecretSubGroup?>(null) }
 
     val voiceReader = remember(context) { MessageVoiceReader(context) }
     val playingMessageId by voiceReader.playingMessageId.collectAsStateWithLifecycle()
@@ -257,6 +298,18 @@ fun ChatRoomScreen(
     var isRecordingVoice by remember { mutableStateOf(false) }
     var recordingElapsedMs by remember { mutableLongStateOf(0L) }
     val liveWaveform = remember { mutableStateListOf<Float>() }
+    var pendingVoiceReview by remember { mutableStateOf<com.example.media.PreparedMedia?>(null) }
+    var perChatLangOverride by remember { mutableStateOf<ChatTranslateLanguage?>(null) }
+    var perChatAutoOverride by remember { mutableStateOf<Boolean?>(null) }
+    var showGroupAiSheet by remember { mutableStateOf(false) }
+    var threadParentMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var editHistoryMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var readInfoMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var showScheduleDialog by remember { mutableStateOf(false) }
+    var showPhotoEditor by remember { mutableStateOf(false) }
+    var hidePinnedBanner by remember { mutableStateOf(false) }
+    var showSmartReplies by remember { mutableStateOf(true) }
+    var expandedSeenByMessageId by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(voiceRecorder) {
         onDispose {
@@ -438,18 +491,91 @@ fun ChatRoomScreen(
     }
 
     val activeChatForFilter = (chatState as? UiState.Success)?.data
+    val currentChatIdForTr = activeChatForFilter?.id.orEmpty()
+    val effectiveTranslateLang = remember(currentChatIdForTr, appSettings.aiChatTargetLang, perChatLangOverride) {
+        perChatLangOverride ?: com.example.settings.PerChatTranslateStore.getLanguage(
+            context,
+            currentChatIdForTr,
+            appSettings.aiChatTargetLang
+        )
+    }
+    val effectiveAutoTranslate = remember(currentChatIdForTr, appSettings.aiChatTranslateEnabled, perChatAutoOverride) {
+        perChatAutoOverride ?: com.example.settings.PerChatTranslateStore.isAutoEnabled(
+            context,
+            currentChatIdForTr,
+            appSettings.aiChatTranslateEnabled
+        )
+    }
     val clearedCutoffMs = activeChatForFilter?.clearedAtFor(currentUserId) ?: 0L
+    val isGroupChatRoom = activeChatForFilter?.kind() == ChatKind.GROUP
     val rawMessages = (messagesState as? UiState.Success)?.data.orEmpty()
     val visibleMessages = remember(rawMessages, clearedCutoffMs) {
-        if (clearedCutoffMs <= 0L) rawMessages
-        else rawMessages.filter { (it.createdAt?.toDate()?.time ?: Long.MAX_VALUE) > clearedCutoffMs }
+        val base = rawMessages.filterNot { GroupCodecPrefixes.isHiddenControlMessage(it.text) }
+        if (clearedCutoffMs <= 0L) base
+        else base.filter { (it.createdAt?.toDate()?.time ?: Long.MAX_VALUE) > clearedCutoffMs }
     }
     val messageList = remember(visibleMessages, messageSearchQuery, isSearchOpen) {
         val q = messageSearchQuery.trim().lowercase()
         if (!isSearchOpen || q.isBlank()) visibleMessages
-        else visibleMessages.filter { !it.deleted && it.text.lowercase().contains(q) }
+        else visibleMessages.filter {
+            !it.deleted && (it.text.lowercase().contains(q) || it.senderName.lowercase().contains(q) || it.fileName.lowercase().contains(q))
+        }
     }
     val reversedMessages = remember(messageList) { messageList.asReversed() }
+    val groupMemberNamesByUid = remember(rawMessages, peerHandlesByUid, currentUserId, myDisplayName) {
+        val map = mutableMapOf<String, String>()
+        rawMessages.forEach { m ->
+            if (m.senderId.isNotBlank() && m.senderName.isNotBlank()) {
+                map[m.senderId] = m.senderName
+            }
+        }
+        peerHandlesByUid.forEach { (uid, h) ->
+            if (h.displayName.isNotBlank()) map[uid] = h.displayName
+        }
+        if (currentUserId.isNotBlank()) {
+            map[currentUserId] = myDisplayName.ifBlank { "You" }
+        }
+        map
+    }
+
+    // Draft auto-save & restore
+    val draftChatId = activeChatForFilter?.id.orEmpty()
+    LaunchedEffect(draftChatId) {
+        if (draftChatId.isNotBlank() && draftText.isBlank()) {
+            val saved = GroupStores.getDraft(context, draftChatId)
+            if (saved.isNotBlank()) viewModel.updateDraft(saved)
+        }
+    }
+    LaunchedEffect(draftChatId, draftText) {
+        if (draftChatId.isNotBlank()) {
+            GroupStores.saveDraft(context, draftChatId, draftText)
+        }
+    }
+
+    // Track last seen message timestamp for unread summary
+    LaunchedEffect(draftChatId, visibleMessages.size) {
+        val latestTs = visibleMessages.lastOrNull()?.createdAt?.toDate()?.time ?: 0L
+        if (draftChatId.isNotBlank() && latestTs > 0L) {
+            GroupStores.setLastSeenMessageTimeMs(context, draftChatId, latestTs)
+        }
+    }
+
+    // Dispatch due scheduled messages while chat is open
+    val scheduledQueue = remember(draftChatId, groupStoreRev) {
+        if (draftChatId.isNotBlank()) GroupStores.getScheduledMessages(context, draftChatId) else emptyList()
+    }
+    LaunchedEffect(draftChatId, scheduledQueue.size) {
+        if (draftChatId.isBlank() || scheduledQueue.isEmpty()) return@LaunchedEffect
+        while (true) {
+            val now = System.currentTimeMillis()
+            val due = GroupStores.getScheduledMessages(context, draftChatId).filter { it.scheduledAtMs <= now }
+            due.forEach { item ->
+                viewModel.sendRawGroupText(item.text)
+                GroupStores.removeScheduledMessage(context, draftChatId, item.id)
+            }
+            delay(5_000L)
+        }
+    }
 
     // Real-time reaction delta watcher: fires animation + sound ONLY for newly added/changed peer reactions
     // after the initial snapshot is seeded (never on initial load or recomposition).
@@ -483,7 +609,7 @@ fun ChatRoomScreen(
                 activeReactionBurst = ReactionBurstEvent(emoji = burstEmoji)
             }
             if (reactionSettings.isEmojiSoundEnabled(burstEmoji)) {
-                ReactionSoundEngine.playReactionSound(burstEmoji, reactionSettings)
+                ReactionSoundEngine.playReactionSound(burstEmoji, reactionSettings, context = context)
             }
         }
     }
@@ -605,6 +731,17 @@ fun ChatRoomScreen(
                         }
                     },
                     actions = {
+                        if (isGroupChatRoom) {
+                            IconButton(
+                                onClick = { showGroupAiSheet = true },
+                                modifier = Modifier.testTag("group_ai_tools_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = "AI Group Tools"
+                                )
+                            }
+                        }
                         if (activeChat != null && activeChat.kind() != ChatKind.SELF && !isPeerBlocked) {
                             IconButton(
                                 onClick = { viewModel.startCall(CallKind.VIDEO) },
@@ -638,7 +775,7 @@ fun ChatRoomScreen(
                             DropdownMenu(
                                 expanded = showChatMoreMenu,
                                 onDismissRequest = { showChatMoreMenu = false },
-                                shape = RectangleShape
+                                shape = com.example.ui.theme.AppPopupShape.Menu
                             ) {
                                 DropdownMenuItem(
                                     text = { Text("Profile & Chat Info") },
@@ -739,6 +876,21 @@ fun ChatRoomScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 8.dp)
                                 .testTag("chat_search_input")
+                        )
+                    }
+                }
+                if (isGroupChatRoom && !hidePinnedBanner && foldedGroupState.pinnedMessageIds.isNotEmpty()) {
+                    val topPinId = foldedGroupState.pinnedMessageIds.first()
+                    val pinMsg = visibleMessages.firstOrNull { it.id == topPinId }
+                    if (pinMsg != null) {
+                        PinnedGroupBanner(
+                            text = readableGroupPreview(pinMsg.text),
+                            pinnedCount = foldedGroupState.pinnedMessageIds.size,
+                            onClick = {
+                                val idx = reversedMessages.indexOfFirst { it.id == topPinId }
+                                if (idx >= 0) scope.launch { listState.animateScrollToItem(idx) }
+                            },
+                            onDismiss = { hidePinnedBanner = true }
                         )
                     }
                 }
@@ -877,7 +1029,11 @@ fun ChatRoomScreen(
                                         Alignment.Bottom
                                     )
                                 ) {
-                                    items(reversedMessages, key = { it.id }) { msg ->
+                                    items(
+                                        items = reversedMessages,
+                                        key = { it.id },
+                                        contentType = { it.messageType }
+                                    ) { msg ->
                                         val isMine = msg.senderId == currentUserId
                                         val senderHandle = if (!isMine) peerHandlesByUid[msg.senderId] else null
                                         val resolvedAvatarPhoto = when {
@@ -892,54 +1048,111 @@ fun ChatRoomScreen(
                                             else -> chatColorHex
                                         }
                                         val resolvedAvatarName = if (isMine) myDisplayName else msg.senderName.ifBlank { chatTitle }
+                                        val canSwipeReply = !msg.deleted && msg.messageType != "system" && msg.messageType != "call"
 
-                                        MessageBubbleItem(
-                                            message = msg,
-                                            isMine = isMine,
-                                            currentUserId = currentUserId,
-                                            isGroupChat = activeChat?.kind() == ChatKind.GROUP,
-                                            appearance = chatAppearance,
-                                            avatarName = resolvedAvatarName,
-                                            avatarColorHex = resolvedAvatarColor,
-                                            avatarPhotoBase64 = resolvedAvatarPhoto,
-                                            isPlayingVoice = playingMessageId == msg.id,
-                                            onTogglePlayVoice = {
-                                                voiceReader.toggle(
-                                                    messageId = msg.id,
-                                                    text = msg.text,
-                                                    preferredLangCode = appSettings.language.code
-                                                )
-                                            },
-                                            onVotePoll = { optionIdx -> viewModel.voteOnPoll(msg, optionIdx) },
-                                            onVoiceDownloadResult = { _, text ->
-                                                scope.launch { snackbarHostState.showSnackbar(text) }
-                                            },
-                                            onMediaClick = {
-                                                if (!msg.deleted && (msg.messageType == "image" || msg.messageType == "video")) {
-                                                    viewingMediaMessage = msg
-                                                }
-                                            },
-                                            onClick = {
-                                                if (!msg.deleted && msg.messageType != "system") {
-                                                    actionTargetMessage = msg
-                                                }
-                                            },
-                                            peerHandlesByUid = peerHandlesByUid,
-                                            myDisplayName = myDisplayName,
-                                            onLoadChunks = { targetMsg, onPct ->
-                                                viewModel.loadVideoChunks(context, targetMsg, onPct)
-                                            },
-                                            onToggleMyReaction = { emoji ->
-                                                val prev = msg.myReactionFor(currentUserId)
-                                                viewModel.toggleReaction(msg, emoji)
-                                                if (prev != emoji) {
-                                                    if (reactionSettings.animationsEnabled && reactionSettings.isEmojiEnabled(emoji)) {
-                                                        activeReactionBurst = ReactionBurstEvent(emoji = emoji)
+                                        if (isGroupChatRoom && !msg.deleted && GroupCodecPrefixes.isVisibleCardMessage(msg.text)) {
+                                            val eventObj = remember(msg.text) { com.example.group.GroupEvent.decode(msg.text, msg) }
+                                            val taskObj = remember(msg.text) { com.example.group.GroupTaskItem.decode(msg.text, msg) }
+                                            val liveRsvp = eventObj?.let { ev -> foldedGroupState.events.firstOrNull { it.id == ev.id }?.rsvps }.orEmpty()
+                                            val liveDone = taskObj?.let { tk -> foldedGroupState.tasks.firstOrNull { it.id == tk.id }?.completed }
+                                            GroupRichCardBubble(
+                                                message = msg,
+                                                currentUserId = currentUserId,
+                                                rsvpMap = liveRsvp,
+                                                taskCompletedOverride = liveDone,
+                                                onRsvp = { eid, st -> viewModel.rsvpToEvent(eid, st) },
+                                                onToggleTask = { tid, done -> viewModel.toggleTaskCompleted(tid, done) },
+                                                onLongPress = { actionTargetMessage = msg }
+                                            )
+                                        } else {
+                                        SwipeToReplyBox(
+                                            enabled = canSwipeReply,
+                                            onReply = { viewModel.setReplyTarget(msg) }
+                                        ) {
+                                            Column {
+                                            MessageBubbleItem(
+                                                message = msg,
+                                                isMine = isMine,
+                                                currentUserId = currentUserId,
+                                                isGroupChat = activeChat?.kind() == ChatKind.GROUP,
+                                                appearance = chatAppearance,
+                                                avatarName = resolvedAvatarName,
+                                                avatarColorHex = resolvedAvatarColor,
+                                                avatarPhotoBase64 = resolvedAvatarPhoto,
+                                                isPlayingVoice = playingMessageId == msg.id,
+                                                onTogglePlayVoice = {
+                                                    val readable = com.example.ai.TextTranslationPair.readableText(msg.text)
+                                                    voiceReader.toggle(
+                                                        messageId = msg.id,
+                                                        text = readable,
+                                                        preferredLangCode = effectiveTranslateLang.code
+                                                    )
+                                                },
+                                                isPlayingTranslatedVoice = playingMessageId == "${msg.id}_vtr",
+                                                onTogglePlayTranslatedVoice = { trText, trLang ->
+                                                    voiceReader.toggle(
+                                                        messageId = "${msg.id}_vtr",
+                                                        text = trText,
+                                                        preferredLangCode = trLang
+                                                    )
+                                                },
+                                                onTranslateVoiceOnDemand = {
+                                                    viewModel.translateExistingVoiceMessage(context, msg, effectiveTranslateLang)
+                                                },
+                                                targetLangLabel = effectiveTranslateLang.shortLabel,
+                                                showOriginalWithTranslation = appSettings.showOriginalWithTranslation,
+                                                onVotePoll = { optionIdx -> viewModel.voteOnPoll(msg, optionIdx) },
+                                                onVoiceDownloadResult = { _, text ->
+                                                    scope.launch { snackbarHostState.showSnackbar(text) }
+                                                },
+                                                onMediaClick = {
+                                                    if (!msg.deleted && (msg.messageType == "image" || msg.messageType == "video")) {
+                                                        viewingMediaMessage = msg
                                                     }
-                                                    ReactionSoundEngine.playReactionSound(emoji, reactionSettings)
+                                                },
+                                                onClick = {
+                                                    if (!msg.deleted && msg.messageType != "system") {
+                                                        actionTargetMessage = msg
+                                                    }
+                                                },
+                                                onSingleTapSeenBy = {
+                                                    if (isGroupChatRoom && !msg.deleted && msg.messageType != "system") {
+                                                        expandedSeenByMessageId =
+                                                            if (expandedSeenByMessageId == msg.id) null else msg.id
+                                                    }
+                                                },
+                                                showSeenByInline = isGroupChatRoom && expandedSeenByMessageId == msg.id,
+                                                memberNamesByUid = groupMemberNamesByUid,
+                                                peerHandlesByUid = peerHandlesByUid,
+                                                myDisplayName = myDisplayName,
+                                                onLoadChunks = { targetMsg, onPct ->
+                                                    viewModel.loadVideoChunks(context, targetMsg, onPct)
+                                                },
+                                                onToggleMyReaction = { emoji ->
+                                                    val prev = msg.myReactionFor(currentUserId)
+                                                    viewModel.toggleReaction(msg, emoji)
+                                                    if (prev != emoji) {
+                                                        if (reactionSettings.animationsEnabled && reactionSettings.isEmojiEnabled(emoji)) {
+                                                            activeReactionBurst = ReactionBurstEvent(emoji = emoji)
+                                                        }
+                                                        ReactionSoundEngine.playReactionSound(emoji, reactionSettings, context = context)
+                                                    }
+                                                }
+                                            )
+                                            val threadCount = foldedGroupState.threadCountByParentId[msg.id] ?: 0
+                                            if (isGroupChatRoom && threadCount > 0) {
+                                                TextButton(
+                                                    onClick = { threadParentMessage = msg },
+                                                    modifier = Modifier.padding(start = 12.dp)
+                                                ) {
+                                                    Icon(Icons.Filled.Forum, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("$threadCount thread ${if (threadCount == 1) "reply" else "replies"}", style = MaterialTheme.typography.labelSmall)
                                                 }
                                             }
-                                        )
+                                            }
+                                        }
+                                        }
                                     }
                                 }
                             }
@@ -979,7 +1192,13 @@ fun ChatRoomScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = reply.text,
+                                        text = when (reply.messageType) {
+                                            "voice" -> com.example.ai.VoiceTranslationPayload.displayPreview(reply.text, "🎤 Voice message")
+                                            "image" -> "📷 Photo"
+                                            "video" -> "🎥 Video"
+                                            "file" -> "📎 ${reply.fileName.ifBlank { "File" }}"
+                                            else -> com.example.ai.TextTranslationPair.readableText(reply.text)
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -1037,7 +1256,7 @@ fun ChatRoomScreen(
                             Text(
                                 text = stringResource(
                                     R.string.ai_chat_translate_sending,
-                                    appSettings.aiChatTargetLang.nativeLabel
+                                    effectiveTranslateLang.nativeLabel
                                 ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
@@ -1046,6 +1265,36 @@ fun ChatRoomScreen(
                         }
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
+                }
+
+                // Smart Reply Chips (Group Chat AI)
+                if (isGroupChatRoom && showSmartReplies && smartReplies.isNotEmpty() && !isRecordingVoice) {
+                    SmartReplyChipBar(
+                        suggestions = smartReplies,
+                        onPick = { reply ->
+                            viewModel.sendRawGroupText(reply)
+                            showSmartReplies = false
+                        },
+                        onDismiss = { showSmartReplies = false }
+                    )
+                }
+
+                // @Mention Autocomplete Bar (Group Chat)
+                val mentionQuery = if (isGroupChatRoom) MentionHelper.activeTokenAtEnd(draftText) else null
+                if (isGroupChatRoom && mentionQuery != null) {
+                    val q = mentionQuery.lowercase()
+                    val baseMentions = buildList {
+                        add("everyone" to "Everyone")
+                        add("admins" to "Admins")
+                        peerHandlesByUid.values.forEach { h ->
+                            val token = h.handle.removePrefix("@").ifBlank { h.displayName.replace(" ", "") }
+                            add(token to h.displayName.ifBlank { token })
+                        }
+                    }.filter { (tok, lbl) -> q.isBlank() || tok.lowercase().contains(q) || lbl.lowercase().contains(q) }.take(8)
+                    MentionSuggestionBar(
+                        suggestions = baseMentions,
+                        onSelect = { token -> viewModel.updateDraft(MentionHelper.replaceActiveToken(draftText, token)) }
+                    )
                 }
 
                 // AI Auto-Translate Quick Bar (above composer)
@@ -1057,7 +1306,7 @@ fun ChatRoomScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (appSettings.aiChatTranslateEnabled) {
+                        if (effectiveAutoTranslate) {
                             Surface(
                                 onClick = { showAiLangPicker = true },
                                 shape = RoundedCornerShape(18.dp),
@@ -1082,7 +1331,7 @@ fun ChatRoomScreen(
                                     Text(
                                         text = stringResource(
                                             R.string.ai_chat_translate_auto_to,
-                                            "${appSettings.aiChatTargetLang.nativeLabel} (${appSettings.aiChatTargetLang.shortLabel})"
+                                            "${effectiveTranslateLang.nativeLabel} (${effectiveTranslateLang.shortLabel})"
                                         ),
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
@@ -1098,10 +1347,36 @@ fun ChatRoomScreen(
                                     )
                                 }
                             }
+                            Surface(
+                                onClick = {
+                                    AppSettingsStore.update(context) {
+                                        it.copy(showOriginalWithTranslation = !it.showOriginalWithTranslation)
+                                    }
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (appSettings.showOriginalWithTranslation) {
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.9f)
+                                } else {
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .heightIn(min = 32.dp)
+                                    .testTag("ai_translate_dual_toggle_chip")
+                            ) {
+                                Text(
+                                    text = if (appSettings.showOriginalWithTranslation) "Dual" else "Only",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                )
+                            }
                             Spacer(modifier = Modifier.weight(1f))
                             Surface(
                                 onClick = {
-                                    AppSettingsStore.update(context) { it.copy(aiChatTranslateEnabled = false) }
+                                    perChatAutoOverride = false
+                                    com.example.settings.PerChatTranslateStore.setAutoEnabled(context, currentChatIdForTr, false)
                                 },
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
@@ -1122,7 +1397,8 @@ fun ChatRoomScreen(
                         } else {
                             Surface(
                                 onClick = {
-                                    AppSettingsStore.update(context) { it.copy(aiChatTranslateEnabled = true) }
+                                    perChatAutoOverride = true
+                                    com.example.settings.PerChatTranslateStore.setAutoEnabled(context, currentChatIdForTr, true)
                                 },
                                 shape = RoundedCornerShape(18.dp),
                                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
@@ -1144,7 +1420,7 @@ fun ChatRoomScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
-                                        text = stringResource(R.string.ai_chat_translate_off),
+                                        text = "${stringResource(R.string.ai_chat_translate_off)} • ${effectiveTranslateLang.shortLabel}",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         fontWeight = FontWeight.SemiBold
@@ -1264,7 +1540,7 @@ fun ChatRoomScreen(
                                 isRecordingVoice = false
                                 voiceRecorder.stopAndPrepare()
                                     .onSuccess { voiceMedia ->
-                                        viewModel.sendVoiceMedia(voiceMedia)
+                                        pendingVoiceReview = voiceMedia
                                     }
                                     .onFailure {
                                         scope.launch { snackbarHostState.showSnackbar(voiceTooShortMsg) }
@@ -1347,12 +1623,147 @@ fun ChatRoomScreen(
                         if (draftText.trim().isNotBlank() || isTranslating) {
                             Surface(
                                 onClick = {
-                                    viewModel.sendMessage(
-                                        autoTranslate = appSettings.aiChatTranslateEnabled,
-                                        targetLang = appSettings.aiChatTargetLang,
-                                        context = context,
-                                        peerTitleOverride = chatTitle
-                                    )
+                                    val candidate = draftText.trim()
+                                    val sgRepo = secretSubGroupRepository
+                                    val groupCmd = if (isGroupChatRoom && sgRepo != null && currentChatIdForTr.isNotBlank()) {
+                                        SecretCodeValidator.parseCommand(candidate)
+                                    } else null
+                                    if (groupCmd != null && sgRepo != null) {
+                                        when (groupCmd) {
+                                            is GroupSecretCommand.ChangeCode -> {
+                                                // Never publish (OLD) Change (NEW) to normal group chat
+                                                viewModel.updateDraft("")
+                                                scope.launch {
+                                                    when (val res = sgRepo.verifyAndChangeCodeByCommand(
+                                                        context = context,
+                                                        parentMainGroupId = currentChatIdForTr,
+                                                        oldRawCode = groupCmd.oldCode,
+                                                        newRawCode = groupCmd.newCode
+                                                    )) {
+                                                        is GroupCodeChangeResult.Changed ->
+                                                            snackbarHostState.showSnackbar("Code updated. Old code is no longer valid.")
+                                                        GroupCodeChangeResult.SameCode ->
+                                                            snackbarHostState.showSnackbar("New code must be different from the old code.")
+                                                        GroupCodeChangeResult.NewCodeInUse ->
+                                                            snackbarHostState.showSnackbar("This Secret Code is already in use. Please choose another code.")
+                                                        GroupCodeChangeResult.NotFound ->
+                                                            snackbarHostState.showSnackbar("No matching room found for this code.")
+                                                        GroupCodeChangeResult.NotAdmin ->
+                                                            snackbarHostState.showSnackbar("Only the owner or admin can change the code.")
+                                                        GroupCodeChangeResult.WrongCode ->
+                                                            snackbarHostState.showSnackbar("Incorrect old code.")
+                                                        is GroupCodeChangeResult.LockedOut ->
+                                                            snackbarHostState.showSnackbar("Too many attempts. Locked for ${res.remainingSeconds}s.")
+                                                        is GroupCodeChangeResult.Error ->
+                                                            snackbarHostState.showSnackbar(res.message)
+                                                    }
+                                                }
+                                            }
+                                            is GroupSecretCommand.Delete -> {
+                                                // Never publish (CODE) DELETE to normal group chat
+                                                viewModel.updateDraft("")
+                                                scope.launch {
+                                                    when (val res = sgRepo.verifyOwnerForDeleteByCommand(
+                                                        context = context,
+                                                        parentMainGroupId = currentChatIdForTr,
+                                                        rawCode = groupCmd.code
+                                                    )) {
+                                                        is GroupDeleteVerifyResult.Verified ->
+                                                            pendingGroupDeleteTarget = res.group
+                                                        GroupDeleteVerifyResult.NotFound ->
+                                                            snackbarHostState.showSnackbar("No matching room found to delete.")
+                                                        GroupDeleteVerifyResult.NotOwner ->
+                                                            snackbarHostState.showSnackbar("Only the owner can delete this room.")
+                                                        GroupDeleteVerifyResult.WrongCode ->
+                                                            snackbarHostState.showSnackbar("Incorrect code.")
+                                                        is GroupDeleteVerifyResult.LockedOut ->
+                                                            snackbarHostState.showSnackbar("Too many attempts. Locked for ${res.remainingSeconds}s.")
+                                                        is GroupDeleteVerifyResult.Error ->
+                                                            snackbarHostState.showSnackbar(res.message)
+                                                    }
+                                                }
+                                            }
+                                            is GroupSecretCommand.Confirm,
+                                            is GroupSecretCommand.CodeCandidate -> {
+                                                val explicitConfirm = groupCmd is GroupSecretCommand.Confirm
+                                                val codeToCheck = when (groupCmd) {
+                                                    is GroupSecretCommand.Confirm -> groupCmd.code
+                                                    is GroupSecretCommand.CodeCandidate -> groupCmd.code
+                                                    else -> candidate
+                                                }
+                                                if (explicitConfirm) {
+                                                    // Mirror single-chat rule: NEVER publish (CODE) CONFIRM to normal group chat
+                                                    viewModel.updateDraft("")
+                                                }
+                                                scope.launch {
+                                                    val outcome = sgRepo.joinBySecretCode(
+                                                        context = context,
+                                                        parentMainGroupId = currentChatIdForTr,
+                                                        rawCode = codeToCheck,
+                                                        requesterDisplayName = myDisplayName,
+                                                        probeOnly = !explicitConfirm
+                                                    )
+                                                    when (outcome) {
+                                                        SecretGroupJoinOutcome.NotFound -> {
+                                                            if (explicitConfirm) {
+                                                                // New unused code with (CODE) CONFIRM -> open private creator pre-filled
+                                                                onOpenSecretSubGroups(codeToCheck)
+                                                            } else {
+                                                                // Regular group message (e.g. a year/price/word)
+                                                                viewModel.sendMessage(
+                                                                    autoTranslate = effectiveAutoTranslate,
+                                                                    targetLang = effectiveTranslateLang,
+                                                                    context = context,
+                                                                    peerTitleOverride = chatTitle,
+                                                                    includeOriginal = appSettings.showOriginalWithTranslation
+                                                                )
+                                                            }
+                                                        }
+                                                        is SecretGroupJoinOutcome.AlreadyMember,
+                                                        is SecretGroupJoinOutcome.JoinedDirectly -> {
+                                                            viewModel.updateDraft("")
+                                                            val sgId = when (outcome) {
+                                                                is SecretGroupJoinOutcome.AlreadyMember -> outcome.secretGroupId
+                                                                is SecretGroupJoinOutcome.JoinedDirectly -> outcome.secretGroupId
+                                                                else -> ""
+                                                            }
+                                                            if (sgId.isNotBlank()) onOpenSecretSubGroupChat(sgId)
+                                                        }
+                                                        is SecretGroupJoinOutcome.ApprovalRequested -> {
+                                                            viewModel.updateDraft("")
+                                                            snackbarHostState.showSnackbar(
+                                                                "Request sent for approval. Details stay hidden until approved."
+                                                            )
+                                                        }
+                                                        SecretGroupJoinOutcome.Banned -> {
+                                                            viewModel.updateDraft("")
+                                                            snackbarHostState.showSnackbar("Access denied.")
+                                                        }
+                                                        SecretGroupJoinOutcome.WrongCode -> {
+                                                            viewModel.updateDraft("")
+                                                            snackbarHostState.showSnackbar("Invalid code.")
+                                                        }
+                                                        is SecretGroupJoinOutcome.LockedOut -> {
+                                                            viewModel.updateDraft("")
+                                                            snackbarHostState.showSnackbar("Too many attempts. Locked for ${outcome.remainingSeconds}s.")
+                                                        }
+                                                        is SecretGroupJoinOutcome.Error -> {
+                                                            viewModel.updateDraft("")
+                                                            snackbarHostState.showSnackbar(outcome.message)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        viewModel.sendMessage(
+                                            autoTranslate = effectiveAutoTranslate,
+                                            targetLang = effectiveTranslateLang,
+                                            context = context,
+                                            peerTitleOverride = chatTitle,
+                                            includeOriginal = appSettings.showOriginalWithTranslation
+                                        )
+                                    }
                                 },
                                 enabled = !isSending,
                                 shape = CircleShape,
@@ -1370,7 +1781,7 @@ fun ChatRoomScreen(
                                         )
                                     } else {
                                         Icon(
-                                            imageVector = if (appSettings.aiChatTranslateEnabled) {
+                                            imageVector = if (effectiveAutoTranslate) {
                                                 Icons.Filled.AutoAwesome
                                             } else {
                                                 Icons.AutoMirrored.Filled.Send
@@ -1420,7 +1831,7 @@ fun ChatRoomScreen(
 
         ModalBottomSheet(
             onDismissRequest = { actionTargetMessage = null },
-            shape = RectangleShape
+            shape = com.example.ui.theme.AppPopupShape.Sheet
         ) {
             Column(
                 modifier = Modifier
@@ -1438,7 +1849,7 @@ fun ChatRoomScreen(
                             if (reactionSettings.animationsEnabled && reactionSettings.isEmojiEnabled(emoji)) {
                                 activeReactionBurst = ReactionBurstEvent(emoji = emoji)
                             }
-                            ReactionSoundEngine.playReactionSound(emoji, reactionSettings)
+                            ReactionSoundEngine.playReactionSound(emoji, reactionSettings, context = context)
                         }
                         actionTargetMessage = null
                     }
@@ -1516,8 +1927,8 @@ fun ChatRoomScreen(
                         label = stringResource(R.string.ai_chat_translate_message_action),
                         tint = MaterialTheme.colorScheme.primary,
                         onClick = {
-                            val lang = appSettings.aiChatTargetLang
-                            val original = target.text
+                            val lang = effectiveTranslateLang
+                            val original = com.example.ai.TextTranslationPair.readableText(target.text)
                             actionTargetMessage = null
                             isTranslatingMessageDialog = true
                             translatedDialogState = lang.nativeLabel to ""
@@ -1539,7 +1950,7 @@ fun ChatRoomScreen(
                     icon = Icons.Filled.ContentCopy,
                     label = stringResource(R.string.msg_action_copy),
                     onClick = {
-                        clipboard.setText(AnnotatedString(target.text))
+                        clipboard.setText(AnnotatedString(com.example.ai.TextTranslationPair.readableText(target.text)))
                         actionTargetMessage = null
                         scope.launch { snackbarHostState.showSnackbar(copiedMsgText) }
                     }
@@ -1552,6 +1963,64 @@ fun ChatRoomScreen(
                         actionTargetMessage = null
                     }
                 )
+                if (isGroupChatRoom) {
+                    val isPinnedNow = target.id in foldedGroupState.pinnedMessageIds
+                    SheetActionRow(
+                        icon = Icons.Filled.PushPin,
+                        label = if (isPinnedNow) "Unpin Message" else "Pin to Group",
+                        onClick = {
+                            viewModel.togglePinMessage(target.id, isPinnedNow)
+                            hidePinnedBanner = false
+                            actionTargetMessage = null
+                        }
+                    )
+                    SheetActionRow(
+                        icon = Icons.Filled.Forum,
+                        label = "Open Thread Replies",
+                        onClick = {
+                            threadParentMessage = target
+                            actionTargetMessage = null
+                        }
+                    )
+                    SheetActionRow(
+                        icon = Icons.Filled.Visibility,
+                        label = "Message Info (Read By & Reactions)",
+                        onClick = {
+                            readInfoMessage = target
+                            actionTargetMessage = null
+                        }
+                    )
+                    if (target.edited || foldedGroupState.editHistoryByMessageId[target.id]?.isNotEmpty() == true) {
+                        SheetActionRow(
+                            icon = Icons.Filled.History,
+                            label = "View Edit History",
+                            onClick = {
+                                editHistoryMessage = target
+                                actionTargetMessage = null
+                            }
+                        )
+                    }
+                    val isBookmarked = target.id in GroupStores.getBookmarks(context, draftChatId)
+                    SheetActionRow(
+                        icon = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                        label = if (isBookmarked) "Remove Bookmark" else "Bookmark Message",
+                        onClick = {
+                            val added = GroupStores.toggleBookmark(context, draftChatId, target.id)
+                            actionTargetMessage = null
+                            scope.launch { snackbarHostState.showSnackbar(if (added) "Bookmarked" else "Bookmark removed") }
+                        }
+                    )
+                    if (target.messageType == "text" && target.text.isNotBlank()) {
+                        SheetActionRow(
+                            icon = Icons.Filled.Security,
+                            label = "AI Spam & Link Safety Check",
+                            onClick = {
+                                viewModel.runSpamCheck(target.text)
+                                actionTargetMessage = null
+                            }
+                        )
+                    }
+                }
                 if (isMine) {
                     SheetActionRow(
                         icon = Icons.Filled.Edit,
@@ -1579,7 +2048,7 @@ fun ChatRoomScreen(
     editingMessage?.let { target ->
         AlertDialog(
             onDismissRequest = { editingMessage = null },
-            shape = RectangleShape,
+            shape = com.example.ui.theme.AppPopupShape.Dialog,
             title = { Text(stringResource(R.string.edit_message_title)) },
             text = {
                 OutlinedTextField(
@@ -1591,7 +2060,7 @@ fun ChatRoomScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.editMessage(target.id, editingDraft)
+                        viewModel.editMessageWithHistory(target, editingDraft)
                         editingMessage = null
                     },
                     enabled = editingDraft.trim().isNotBlank()
@@ -1610,7 +2079,7 @@ fun ChatRoomScreen(
     if (showAttachSheet) {
         ModalBottomSheet(
             onDismissRequest = { showAttachSheet = false },
-            shape = RectangleShape
+            shape = com.example.ui.theme.AppPopupShape.Sheet
         ) {
             Column(
                 modifier = Modifier
@@ -1677,18 +2146,141 @@ fun ChatRoomScreen(
                         showCreatePollDialog = true
                     }
                 )
+                if (isGroupChatRoom) {
+                    SheetActionRow(
+                        icon = Icons.Filled.Schedule,
+                        label = "Schedule Message (${scheduledQueue.size} queued)",
+                        tint = MaterialTheme.colorScheme.secondary,
+                        onClick = {
+                            showAttachSheet = false
+                            showScheduleDialog = true
+                        }
+                    )
+                }
             }
         }
     }
 
     if (showCreatePollDialog) {
-        CreatePollDialog(
-            onDismiss = { showCreatePollDialog = false },
-            onCreatePoll = { question, options ->
-                showCreatePollDialog = false
-                viewModel.sendPoll(question, options)
+        if (isGroupChatRoom) {
+            RichPollBuilderDialog(
+                onDismiss = { showCreatePollDialog = false },
+                onCreate = { config, options ->
+                    showCreatePollDialog = false
+                    viewModel.sendRichPoll(config, options)
+                }
+            )
+        } else {
+            CreatePollDialog(
+                onDismiss = { showCreatePollDialog = false },
+                onCreatePoll = { question, options ->
+                    showCreatePollDialog = false
+                    viewModel.sendPoll(question, options)
+                }
+            )
+        }
+    }
+
+    if (showGroupAiSheet) {
+        GroupAiAssistantSheet(
+            onDismiss = { showGroupAiSheet = false },
+            onSummarizeAll = { viewModel.runGroupSummary(effectiveTranslateLang) },
+            onSummarizeUnread = {
+                viewModel.runUnreadSummary(GroupStores.getLastSeenMessageTimeMs(context, draftChatId), effectiveTranslateLang)
+            },
+            onExtractTasks = { viewModel.runExtractTasks(effectiveTranslateLang) },
+            onFindKeyInfo = { viewModel.runFindKeyInfo(effectiveTranslateLang) },
+            onSmartReplies = {
+                showSmartReplies = true
+                viewModel.refreshSmartReplies(effectiveTranslateLang)
+            },
+            onPolishDraft = {
+                viewModel.polishCurrentDraft(effectiveTranslateLang) { res ->
+                    scope.launch {
+                        res.onSuccess { snackbarHostState.showSnackbar("Draft polished by AI") }
+                            .onFailure { snackbarHostState.showSnackbar(it.localizedMessage ?: "Polish failed") }
+                    }
+                }
             }
         )
+    }
+
+    GroupAiResultDialog(
+        state = groupAiState,
+        onAddTasksToGroup = { tasks ->
+            tasks.take(6).forEach { title -> viewModel.postTask(title = title) }
+            scope.launch { snackbarHostState.showSnackbar("Added ${tasks.take(6).size} tasks to group") }
+        },
+        onDismiss = viewModel::clearGroupAiState
+    )
+
+    threadParentMessage?.let { parent ->
+        val replies = visibleMessages.filter { it.replyToMessageId == parent.id }
+        ThreadRepliesSheet(
+            parentMessage = parent,
+            replies = replies,
+            onSendReply = { text ->
+                viewModel.setReplyTarget(parent)
+                viewModel.sendRawGroupText(text)
+            },
+            onDismiss = { threadParentMessage = null }
+        )
+    }
+
+    editHistoryMessage?.let { target ->
+        EditHistoryDialog(
+            currentText = target.text,
+            history = foldedGroupState.editHistoryByMessageId[target.id].orEmpty(),
+            onDismiss = { editHistoryMessage = null }
+        )
+    }
+
+    readInfoMessage?.let { target ->
+        ReadByAndReactionsDialog(
+            message = target,
+            memberNameLookup = { uid ->
+                when (uid) {
+                    currentUserId -> "You"
+                    else -> peerHandlesByUid[uid]?.displayName?.ifBlank { "Member" }
+                        ?: visibleMessages.firstOrNull { it.senderId == uid }?.senderName
+                        ?: "Member ${uid.take(4)}"
+                }
+            },
+            onDismiss = { readInfoMessage = null }
+        )
+    }
+
+    if (showScheduleDialog) {
+        ScheduleMessageDialog(
+            draftText = draftText,
+            queued = scheduledQueue,
+            onSchedule = { text, atMs ->
+                GroupStores.scheduleMessage(context, draftChatId, text, atMs)
+                viewModel.updateDraft("")
+                scope.launch { snackbarHostState.showSnackbar("Message scheduled") }
+            },
+            onCancelScheduled = { sid ->
+                GroupStores.removeScheduledMessage(context, draftChatId, sid)
+            },
+            onDismiss = { showScheduleDialog = false }
+        )
+    }
+
+    if (showPhotoEditor && pendingMedia?.messageType == "image") {
+        val rawB64 = pendingMedia!!.mediaBase64
+        val bmp = remember(rawB64) { MediaAttachmentHelper.decodeBase64Bitmap(rawB64) }
+        if (bmp != null) {
+            PhotoEditorDialog(
+                sourceBitmap = bmp,
+                originalFileName = pendingMedia!!.fileName,
+                onCancel = { showPhotoEditor = false },
+                onDone = { edited ->
+                    showPhotoEditor = false
+                    viewModel.clearPendingMedia()
+                    viewModel.sendPreparedMediaDirect(edited, caption = "")
+                }
+            )
+        }
     }
 
     forwardTargetMessage?.let { sourceMsg ->
@@ -1714,6 +2306,7 @@ fun ChatRoomScreen(
             onSwitchQuality = { quality ->
                 viewModel.switchPendingMediaQuality(context, quality)
             },
+            onEditPhoto = if (media.messageType == "image") { { showPhotoEditor = true } } else null,
             onDismiss = viewModel::clearPendingMedia,
             onSend = { caption ->
                 viewModel.sendPendingMedia(
@@ -1728,21 +2321,49 @@ fun ChatRoomScreen(
 
     if (showAiLangPicker) {
         ChatLanguagePickerDialog(
-            selected = appSettings.aiChatTargetLang,
+            selected = effectiveTranslateLang,
             onSelect = { lang ->
                 showAiLangPicker = false
+                perChatLangOverride = lang
+                perChatAutoOverride = true
+                com.example.settings.PerChatTranslateStore.setLanguage(context, currentChatIdForTr, lang)
+                com.example.settings.PerChatTranslateStore.setAutoEnabled(context, currentChatIdForTr, true)
                 AppSettingsStore.update(context) {
-                    it.copy(aiChatTargetLang = lang, aiChatTranslateEnabled = true)
+                    it.copy(aiChatTargetLang = lang)
                 }
             },
             onDismiss = { showAiLangPicker = false }
         )
     }
 
+    pendingVoiceReview?.let { voiceMedia ->
+        VoiceReviewTranslateDialog(
+            voiceMedia = voiceMedia,
+            initialTargetLang = effectiveTranslateLang,
+            voiceReader = voiceReader,
+            onTranslate = { lang ->
+                perChatLangOverride = lang
+                com.example.settings.PerChatTranslateStore.setLanguage(context, currentChatIdForTr, lang)
+                viewModel.translateVoiceNoteForReview(voiceMedia, lang)
+            },
+            onSendOriginal = {
+                pendingVoiceReview = null
+                viewModel.sendVoiceMedia(voiceMedia)
+            },
+            onSendWithTranslation = { payload ->
+                pendingVoiceReview = null
+                viewModel.sendVoiceMedia(voiceMedia, payload)
+            },
+            onDismiss = {
+                pendingVoiceReview = null
+            }
+        )
+    }
+
     translatedDialogState?.let { (langLabel, translatedText) ->
         AlertDialog(
             onDismissRequest = { translatedDialogState = null },
-            shape = RectangleShape,
+            shape = com.example.ui.theme.AppPopupShape.Dialog,
             title = {
                 Text(
                     text = stringResource(R.string.ai_chat_translate_result_title, langLabel),
@@ -1834,7 +2455,7 @@ fun ChatRoomScreen(
         val chatIdForWp = activeChat?.id.orEmpty()
         AlertDialog(
             onDismissRequest = { pendingWallpaperPhotoUri = null },
-            shape = RectangleShape,
+            shape = com.example.ui.theme.AppPopupShape.Dialog,
             title = {
                 Text(
                     text = stringResource(R.string.wallpaper_photo_choice_title),
@@ -1926,7 +2547,7 @@ fun ChatRoomScreen(
         if (targetSecretId.isNotBlank()) {
             AlertDialog(
                 onDismissRequest = { secretUnlockPrompt = null },
-                shape = RectangleShape,
+                shape = com.example.ui.theme.AppPopupShape.Dialog,
                 icon = {
                     Icon(
                         imageVector = Icons.Filled.Lock,
@@ -1964,7 +2585,7 @@ fun ChatRoomScreen(
     secretDeleteConfirmPrompt?.let { deletePrompt ->
         AlertDialog(
             onDismissRequest = { secretDeleteConfirmPrompt = null },
-            shape = RectangleShape,
+            shape = com.example.ui.theme.AppPopupShape.Dialog,
             icon = {
                 Icon(
                     imageVector = Icons.Filled.Delete,
@@ -2004,6 +2625,40 @@ fun ChatRoomScreen(
             }
         )
     }
+
+    pendingGroupDeleteTarget?.let { targetGroup ->
+        AlertDialog(
+            onDismissRequest = { pendingGroupDeleteTarget = null },
+            shape = com.example.ui.theme.AppPopupShape.Dialog,
+            title = { Text("Delete Permanently?") },
+            text = {
+                Text("This will permanently delete \"${targetGroup.groupName}\" and release its code. Members will lose access immediately.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingGroupDeleteTarget = null
+                        val sgRepo = secretSubGroupRepository ?: return@Button
+                        scope.launch {
+                            sgRepo.deleteSecretSubGroup(targetGroup)
+                                .onSuccess { snackbarHostState.showSnackbar("Deleted permanently.") }
+                                .onFailure { snackbarHostState.showSnackbar(it.localizedMessage ?: "Delete failed.") }
+                        }
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingGroupDeleteTarget = null }) {
+                    Text(stringResource(R.string.cancel_button))
+                }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -2018,7 +2673,7 @@ private fun ChatWallpaperSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        shape = RectangleShape
+        shape = com.example.ui.theme.AppPopupShape.Sheet
     ) {
         Column(
             modifier = Modifier
@@ -2107,7 +2762,7 @@ private fun ChatLanguagePickerDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RectangleShape,
+        shape = com.example.ui.theme.AppPopupShape.Dialog,
         title = {
             Text(
                 text = stringResource(R.string.ai_chat_translate_pick_lang),
@@ -2200,10 +2855,18 @@ private fun MessageBubbleItem(
     avatarPhotoBase64: String,
     isPlayingVoice: Boolean,
     onTogglePlayVoice: () -> Unit,
+    isPlayingTranslatedVoice: Boolean = false,
+    onTogglePlayTranslatedVoice: (String, String) -> Unit = { _, _ -> },
+    onTranslateVoiceOnDemand: (suspend () -> Result<com.example.ai.VoiceTranslationPayload>)? = null,
+    targetLangLabel: String = "EN",
+    showOriginalWithTranslation: Boolean = true,
     onVotePoll: (Int) -> Unit,
     onVoiceDownloadResult: (Boolean, String) -> Unit,
     onMediaClick: () -> Unit,
     onClick: () -> Unit,
+    onSingleTapSeenBy: () -> Unit = {},
+    showSeenByInline: Boolean = false,
+    memberNamesByUid: Map<String, String> = emptyMap(),
     peerHandlesByUid: Map<String, UserHandle> = emptyMap(),
     myDisplayName: String = "You",
     onLoadChunks: (suspend (ChatMessage, (Int) -> Unit) -> Uri?)? = null,
@@ -2337,7 +3000,11 @@ private fun MessageBubbleItem(
                     .widthIn(min = 80.dp, max = bubbleMaxWidth)
                     .combinedClickable(
                         onClick = {
-                            if (isPhoto || isVideo) onMediaClick() else onClick()
+                            when {
+                                isPhoto || isVideo -> onMediaClick()
+                                isGroupChat -> onSingleTapSeenBy()
+                                else -> onClick()
+                            }
                         },
                         onLongClick = onClick
                     )
@@ -2476,7 +3143,11 @@ private fun MessageBubbleItem(
                         message = message,
                         isMine = isMine,
                         textColor = textColor,
-                        onDownloadResult = onVoiceDownloadResult
+                        onDownloadResult = onVoiceDownloadResult,
+                        isPlayingTranslated = isPlayingTranslatedVoice,
+                        onTogglePlayTranslated = onTogglePlayTranslatedVoice,
+                        onTranslateOnDemand = onTranslateVoiceOnDemand,
+                        targetLangLabel = targetLangLabel
                     )
                 }
 
@@ -2496,16 +3167,47 @@ private fun MessageBubbleItem(
                         message.text != "🎥 ভিডিও" && message.text != "🎥 Video") ||
                     (isFile && message.text.isNotBlank() && message.text != message.fileName && !message.text.startsWith("📎 "))
                 if (showText) {
-                    Text(
-                        text = message.text,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontFamily = visuals.fontFamily,
-                            fontSize = androidx.compose.ui.unit.TextUnit(visuals.fontSizeSp, androidx.compose.ui.unit.TextUnitType.Sp),
-                            lineHeight = androidx.compose.ui.unit.TextUnit(visuals.fontSizeSp * 1.32f, androidx.compose.ui.unit.TextUnitType.Sp)
-                        ),
-                        color = if (message.deleted) metaColor else textColor,
-                        fontStyle = if (message.deleted) FontStyle.Italic else FontStyle.Normal
-                    )
+                    val trPair = if (!message.deleted) {
+                        remember(message.text) { com.example.ai.TextTranslationPair.decode(message.text) }
+                    } else null
+                    if (trPair != null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = trPair.translatedText,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontFamily = visuals.fontFamily,
+                                    fontSize = androidx.compose.ui.unit.TextUnit(visuals.fontSizeSp, androidx.compose.ui.unit.TextUnitType.Sp),
+                                    lineHeight = androidx.compose.ui.unit.TextUnit(visuals.fontSizeSp * 1.32f, androidx.compose.ui.unit.TextUnitType.Sp)
+                                ),
+                                color = textColor
+                            )
+                            if (showOriginalWithTranslation && trPair.originalText.isNotBlank()) {
+                                androidx.compose.material3.HorizontalDivider(
+                                    color = textColor.copy(alpha = 0.16f),
+                                    thickness = 0.5.dp
+                                )
+                                Text(
+                                    text = trPair.originalText,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = visuals.fontFamily
+                                    ),
+                                    color = metaColor,
+                                    fontStyle = FontStyle.Italic
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = message.text,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontFamily = visuals.fontFamily,
+                                fontSize = androidx.compose.ui.unit.TextUnit(visuals.fontSizeSp, androidx.compose.ui.unit.TextUnitType.Sp),
+                                lineHeight = androidx.compose.ui.unit.TextUnit(visuals.fontSizeSp * 1.32f, androidx.compose.ui.unit.TextUnitType.Sp)
+                            ),
+                            color = if (message.deleted) metaColor else textColor,
+                            fontStyle = if (message.deleted) FontStyle.Italic else FontStyle.Normal
+                        )
+                    }
                 }
 
                 Row(
@@ -2600,6 +3302,56 @@ private fun MessageBubbleItem(
             myDisplayName = myDisplayName,
             onToggleMyReaction = onToggleMyReaction
         )
+
+        AnimatedVisibility(visible = isGroupChat && showSeenByInline) {
+            val readers = remember(message.readByUids, message.senderId, currentUserId, memberNamesByUid, peerHandlesByUid) {
+                message.readByUids
+                    .distinct()
+                    .filter { it.isNotBlank() && it != message.senderId }
+                    .map { uid ->
+                        when (uid) {
+                            currentUserId -> "You"
+                            else -> memberNamesByUid[uid]
+                                ?: peerHandlesByUid[uid]?.displayName?.takeIf { it.isNotBlank() }
+                                ?: "Member ${uid.take(4)}"
+                        }
+                    }
+            }
+            val seenSummary = if (readers.isEmpty()) {
+                "এখনো কেউ দেখেনি"
+            } else {
+                "দেখেছেন (${readers.size}): ${readers.joinToString(", ")}"
+            }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
+                modifier = Modifier
+                    .padding(top = 3.dp, start = 4.dp, end = 4.dp)
+                    .widthIn(max = 280.dp)
+                    .clickable(onClick = onSingleTapSeenBy)
+                    .testTag("seen_by_inline_${message.id}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Visibility,
+                        contentDescription = null,
+                        tint = if (readers.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = seenSummary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
     }
 }
 

@@ -205,7 +205,7 @@ fun MessageReactionPills(
         val entries = message.effectiveReactions().entries.toList()
         AlertDialog(
             onDismissRequest = { showDetails = false },
-            shape = RectangleShape,
+            shape = com.example.ui.theme.AppPopupShape.Dialog,
             title = { Text("Reactions (${entries.size})", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

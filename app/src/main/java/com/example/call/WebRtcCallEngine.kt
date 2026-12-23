@@ -484,6 +484,35 @@ class WebRtcCallEngine(
         }
     }
 
+    /**
+     * Queries real-time outbound (upload) and inbound (download) RTP bytes from WebRTC stats.
+     */
+    fun queryDataUsageBytes(onResult: (uploadBytes: Long, downloadBytes: Long) -> Unit) {
+        val pc = peerConnection ?: return
+        if (isReleased.get()) return
+        try {
+            pc.getStats { report ->
+                var sent = 0L
+                var received = 0L
+                report.statsMap.values.forEach { stats ->
+                    when (stats.type) {
+                        "outbound-rtp" -> {
+                            val v = stats.members["bytesSent"]
+                            if (v is Number) sent += v.toLong().coerceAtLeast(0L)
+                        }
+                        "inbound-rtp" -> {
+                            val v = stats.members["bytesReceived"]
+                            if (v is Number) received += v.toLong().coerceAtLeast(0L)
+                        }
+                    }
+                }
+                onResult(sent, received)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "queryDataUsageBytes failed", t)
+        }
+    }
+
     private fun failTransport() {
         if (isReleased.get()) return
         if (_transportState.value != MediaTransportState.FAILED) {

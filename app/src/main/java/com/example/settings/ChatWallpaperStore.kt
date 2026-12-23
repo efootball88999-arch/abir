@@ -149,19 +149,53 @@ object ChatWallpaperStore {
         }
     }
 
+    private val bitmapCache = object : android.util.LruCache<String, Bitmap>(6) {}
+
     fun decodeBase64Bitmap(base64: String): Bitmap? {
         if (base64.isBlank()) return null
+        val cacheKey = "b64_${base64.hashCode()}_${base64.length}"
+        bitmapCache.get(cacheKey)?.takeIf { !it.isRecycled }?.let { return it }
         return runCatching {
             val bytes = Base64.decode(base64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, 1280)
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.also {
+                bitmapCache.put(cacheKey, it)
+            }
         }.getOrNull()
     }
 
     fun loadLocalBitmap(path: String): Bitmap? {
         if (path.isBlank()) return null
+        val file = File(path)
+        if (!file.exists() || file.length() <= 0L) return null
+        val cacheKey = "file_${path}_${file.lastModified()}"
+        bitmapCache.get(cacheKey)?.takeIf { !it.isRecycled }?.let { return it }
         return runCatching {
-            BitmapFactory.decodeFile(path)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, 1280)
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            BitmapFactory.decodeFile(path, opts)?.also {
+                bitmapCache.put(cacheKey, it)
+            }
         }.getOrNull()
+    }
+
+    private fun computeSampleSize(rawW: Int, rawH: Int, maxDim: Int): Int {
+        var sample = 1
+        val maxSide = maxOf(rawW, rawH)
+        if (maxSide <= 0) return 1
+        while (maxSide / sample > maxDim) {
+            sample *= 2
+        }
+        return sample
     }
 
     private fun decodeScaledBitmap(context: Context, uri: Uri, maxDimension: Int): Bitmap? {

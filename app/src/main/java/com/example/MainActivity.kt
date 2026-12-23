@@ -144,7 +144,10 @@ import com.example.ui.screens.PrivacySecurityScreen
 import com.example.ui.screens.ProfileChatInfoScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.ReactionSettingsScreen
+import com.example.secretsubgroup.SecretSubGroupRepository
 import com.example.ui.screens.SecretChatScreen
+import com.example.ui.screens.SecretSubGroupChatScreen
+import com.example.ui.screens.SecretSubGroupsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.AppAppearanceStore
 import com.example.ui.theme.BartaTheme
@@ -172,6 +175,8 @@ private object BartaRoutes {
     const val CHAT_INFO = "chat_info/{chatId}"
     const val CHAT_MEDIA_GALLERY = "chat_media_gallery/{chatId}"
     const val SECRET_CHAT = "secret_chat/{secretChatId}"
+    const val SECRET_SUB_GROUPS = "secret_sub_groups/{mainGroupId}?code={code}"
+    const val SECRET_SUB_GROUP_CHAT = "secret_sub_group_chat/{secretGroupId}?parent={parent}"
     const val PROFILE = "profile"
     const val SETTINGS = "settings"
     const val REACTION_SETTINGS = "reaction_settings"
@@ -187,6 +192,10 @@ private object BartaRoutes {
     fun chatInfoRoute(chatId: String): String = "chat_info/$chatId"
     fun chatMediaGalleryRoute(chatId: String): String = "chat_media_gallery/$chatId"
     fun secretChatRoute(secretChatId: String): String = "secret_chat/$secretChatId"
+    fun secretSubGroupsRoute(mainGroupId: String, prefillCode: String = ""): String =
+        "secret_sub_groups/$mainGroupId?code=$prefillCode"
+    fun secretSubGroupChatRoute(secretGroupId: String, parentMainGroupId: String = ""): String =
+        "secret_sub_group_chat/$secretGroupId?parent=$parentMainGroupId"
     fun chatAppearanceChatRoute(chatId: String): String = "chat_appearance/$chatId"
 }
 
@@ -244,6 +253,7 @@ class MainActivity : ComponentActivity() {
                 configureAppCheck(appContext, launchIntent)
             }
             com.example.ai.ChatAiTranslator.init(appContext)
+            com.example.reactions.ReactionSoundEngine.init(appContext)
             ChatCustomizationStore.load(appContext)
             ChatAlertAnimationStore.load(appContext)
             ReactionSettingsStore.load(appContext)
@@ -264,15 +274,12 @@ class MainActivity : ComponentActivity() {
 
             var callRequiresSecure by remember { mutableStateOf(false) }
             val effectiveSecure = privacyConfig.screenshotProtectionEnabled || callRequiresSecure
-            var appliedSecureFlag by remember { mutableStateOf(false) }
 
             LaunchedEffect(effectiveSecure) {
-                if (effectiveSecure && !appliedSecureFlag) {
+                if (effectiveSecure) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                    appliedSecureFlag = true
-                } else if (!effectiveSecure && appliedSecureFlag) {
+                } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                    appliedSecureFlag = false
                 }
             }
 
@@ -306,8 +313,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val settingsLoaded by AppSettingsStore.settingsLoaded.collectAsStateWithLifecycle()
             var appliedLang by remember { mutableStateOf(initialLang) }
-            LaunchedEffect(appSettings.language) {
+            LaunchedEffect(appSettings.language, settingsLoaded) {
+                if (!settingsLoaded) return@LaunchedEffect
                 if (appSettings.language != appliedLang) {
                     appliedLang = appSettings.language
                     this@MainActivity.recreate()
@@ -1002,6 +1011,17 @@ private fun AuthenticatedBartaApp(
                             launchSingleTop = true
                         }
                     },
+                    onOpenSecretSubGroups = { prefillCode ->
+                        navController.navigate(BartaRoutes.secretSubGroupsRoute(chatId, prefillCode)) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onOpenSecretSubGroupChat = { secretGroupId ->
+                        navController.navigate(BartaRoutes.secretSubGroupChatRoute(secretGroupId, chatId)) {
+                            launchSingleTop = true
+                        }
+                    },
+                    secretSubGroupRepository = remember(dbInstance) { SecretSubGroupRepository(dbInstance) },
                     onOpenCustomizeChat = {
                         navController.navigate(BartaRoutes.chatAppearanceChatRoute(chatId))
                     },
@@ -1111,7 +1131,8 @@ private fun AuthenticatedBartaApp(
                                 repository = SecretChatRepository(db),
                                 secretChatId = secretChatId,
                                 currentUserId = uid,
-                                currentUserName = myDisplayName
+                                currentUserName = myDisplayName,
+                                callRepository = BartaRepository(db)
                             )
                         }
                     }
@@ -1119,7 +1140,74 @@ private fun AuthenticatedBartaApp(
                 SecretChatScreen(
                     currentUserId = uid,
                     viewModel = secretViewModel,
+                    onOpenSecretCall = { callId -> openCall(callId) },
                     onExit = { navController.popBackStack() }
+                )
+            }
+
+            composable(
+                route = BartaRoutes.SECRET_SUB_GROUPS,
+                arguments = listOf(
+                    navArgument("mainGroupId") { type = NavType.StringType },
+                    navArgument("code") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    }
+                )
+            ) { backStackEntry ->
+                val mainGroupId = backStackEntry.arguments?.getString("mainGroupId").orEmpty()
+                val initialCode = backStackEntry.arguments?.getString("code").orEmpty()
+                val mainGroup = forwardTargetChats.firstOrNull { it.id == mainGroupId }
+                val sgRepo = remember(dbInstance) { SecretSubGroupRepository(dbInstance) }
+                val myDisplayName = currentProfile?.displayName?.ifBlank { user.displayName.orEmpty() }
+                    ?.ifBlank { "Member" } ?: "Member"
+                SecretSubGroupsScreen(
+                    mainGroupId = mainGroupId,
+                    mainGroupTitle = mainGroup?.title.orEmpty().ifBlank { "Group" },
+                    mainGroupMemberUids = mainGroup?.memberUids.orEmpty(),
+                    peerHandlesByUid = peerHandlesByUid,
+                    currentUserId = uid,
+                    currentUserName = myDisplayName,
+                    repository = sgRepo,
+                    initialCreateCode = initialCode,
+                    onBack = { navController.popBackStack() },
+                    onOpenSecretSubGroup = { sgId ->
+                        navController.navigate(BartaRoutes.secretSubGroupChatRoute(sgId, mainGroupId)) {
+                            launchSingleTop = true
+                        }
+                    }
+                )
+            }
+
+            composable(
+                route = BartaRoutes.SECRET_SUB_GROUP_CHAT,
+                arguments = listOf(
+                    navArgument("secretGroupId") { type = NavType.StringType },
+                    navArgument("parent") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    }
+                )
+            ) { backStackEntry ->
+                val secretGroupId = backStackEntry.arguments?.getString("secretGroupId").orEmpty()
+                val parentGroupId = backStackEntry.arguments?.getString("parent").orEmpty()
+                val sgRepo = remember(dbInstance) { SecretSubGroupRepository(dbInstance) }
+                val myDisplayName = currentProfile?.displayName?.ifBlank { user.displayName.orEmpty() }
+                    ?.ifBlank { "Member" } ?: "Member"
+                SecretSubGroupChatScreen(
+                    secretGroupId = secretGroupId,
+                    currentUserId = uid,
+                    currentUserName = myDisplayName,
+                    peerHandlesByUid = peerHandlesByUid,
+                    repository = sgRepo,
+                    onBack = { navController.popBackStack() },
+                    onOpenVaultHub = {
+                        if (parentGroupId.isNotBlank()) {
+                            navController.navigate(BartaRoutes.secretSubGroupsRoute(parentGroupId)) {
+                                launchSingleTop = true
+                            }
+                        }
+                    }
                 )
             }
 

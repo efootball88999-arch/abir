@@ -79,7 +79,7 @@ fun ProfileQrCodeDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RectangleShape,
+        shape = com.example.ui.theme.AppPopupShape.Dialog,
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

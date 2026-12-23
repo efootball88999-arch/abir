@@ -32,6 +32,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Poll
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -82,8 +84,19 @@ fun VoiceMessageBubble(
     message: ChatMessage,
     isMine: Boolean,
     textColor: Color,
-    onDownloadResult: (Boolean, String) -> Unit = { _, _ -> }
+    onDownloadResult: (Boolean, String) -> Unit = { _, _ -> },
+    isPlayingTranslated: Boolean = false,
+    onTogglePlayTranslated: ((String, String) -> Unit)? = null,
+    onTranslateOnDemand: (suspend () -> Result<com.example.ai.VoiceTranslationPayload>)? = null,
+    targetLangLabel: String = "EN"
 ) {
+    val embeddedTranslation = remember(message.text) {
+        com.example.ai.VoiceTranslationPayload.decode(message.text)
+    }
+    var localTranslation by remember(message.id) { mutableStateOf<com.example.ai.VoiceTranslationPayload?>(null) }
+    var isTranslatingVoice by remember(message.id) { mutableStateOf(false) }
+    var voiceTranslateError by remember(message.id) { mutableStateOf<String?>(null) }
+    val activeTranslation = embeddedTranslation ?: localTranslation
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val savedToast = stringResource(R.string.media_saved_audio_toast)
@@ -199,13 +212,17 @@ fun VoiceMessageBubble(
         }
     }
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    Column(
         modifier = Modifier
             .width(268.dp)
             .padding(vertical = 2.dp)
-            .testTag("voice_bubble_${message.id}")
+            .testTag("voice_bubble_${message.id}"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.fillMaxWidth()
     ) {
         Surface(
             onClick = ::togglePlayPause,
@@ -336,6 +353,155 @@ fun VoiceMessageBubble(
             }
         }
     }
+
+    if (activeTranslation != null) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.11f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("voice_translation_card_${message.id}")
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Translate,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "AI Translated (${activeTranslation.targetLang.uppercase()})",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (onTogglePlayTranslated != null) {
+                        Surface(
+                            onClick = {
+                                if (isPlaying) {
+                                    try { player?.pause() } catch (_: Throwable) {}
+                                    isPlaying = false
+                                }
+                                onTogglePlayTranslated(
+                                    activeTranslation.translatedText,
+                                    activeTranslation.targetLang
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            modifier = Modifier.testTag("voice_play_translated_${message.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isPlayingTranslated) Icons.Filled.Pause else Icons.Filled.VolumeUp,
+                                    contentDescription = "Listen translated voice",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (isPlayingTranslated) "Stop" else "Listen",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = activeTranslation.translatedText,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = textColor
+                )
+                if (activeTranslation.originalTranscript.isNotBlank() &&
+                    !activeTranslation.originalTranscript.equals(activeTranslation.translatedText, ignoreCase = true)
+                ) {
+                    Text(
+                        text = "Original: ${activeTranslation.originalTranscript}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = textColor.copy(alpha = 0.72f),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    } else if (onTranslateOnDemand != null) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Surface(
+                onClick = {
+                    if (isTranslatingVoice) return@Surface
+                    voiceTranslateError = null
+                    scope.launch {
+                        isTranslatingVoice = true
+                        onTranslateOnDemand()
+                            .onSuccess { localTranslation = it }
+                            .onFailure { voiceTranslateError = it.localizedMessage ?: "Failed" }
+                        isTranslatingVoice = false
+                    }
+                },
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                modifier = Modifier.testTag("voice_translate_ondemand_${message.id}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (isTranslatingVoice) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.5.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Translate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                    Text(
+                        text = if (isTranslatingVoice) "Translating..." else "AI Translate ($targetLangLabel)",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            if (voiceTranslateError != null) {
+                Text(
+                    text = voiceTranslateError.orEmpty(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+    }
 }
 
 @Composable
@@ -456,7 +622,7 @@ fun CreatePollDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RectangleShape,
+        shape = com.example.ui.theme.AppPopupShape.Dialog,
         icon = { Icon(Icons.Filled.Poll, contentDescription = null) },
         title = { Text(stringResource(R.string.poll_dialog_title)) },
         text = {
@@ -521,7 +687,7 @@ fun ForwardMessageSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        shape = RectangleShape
+        shape = com.example.ui.theme.AppPopupShape.Sheet
     ) {
         Column(
             modifier = Modifier
@@ -592,7 +758,7 @@ fun StarredMessagesDialog(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        shape = RectangleShape
+        shape = com.example.ui.theme.AppPopupShape.Sheet
     ) {
         Column(
             modifier = Modifier

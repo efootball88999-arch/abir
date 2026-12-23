@@ -816,5 +816,220 @@ service cloud.firestore {
 
       allow delete: if false;
     }
+
+    // 8. Multiple Secret Sub-Groups System (Strictly isolated per sub-group inside a Main Group)
+    function isValidCodeKey(codeKey) {
+      return codeKey is string &&
+             codeKey.size() >= 3 && codeKey.size() <= 32 &&
+             codeKey.matches('^[A-Z0-9_-]+$');
+    }
+
+    function isMainGroupMember(mainGroupId) {
+      return isSignedIn() &&
+             isValidId(mainGroupId) &&
+             exists(/databases/$(database)/documents/chats/$(mainGroupId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/chats/$(mainGroupId)).data.memberUids;
+    }
+
+    function isSecretSubGroupMember(sgId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/secretSubGroups/$(sgId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/secretSubGroups/$(sgId)).data.memberIds &&
+             !(request.auth.uid in get(/databases/$(database)/documents/secretSubGroups/$(sgId)).data.bannedIds);
+    }
+
+    function isSecretSubGroupAdmin(sgId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/secretSubGroups/$(sgId)) && (
+               get(/databases/$(database)/documents/secretSubGroups/$(sgId)).data.ownerId == request.auth.uid ||
+               request.auth.uid in get(/databases/$(database)/documents/secretSubGroups/$(sgId)).data.adminIds
+             );
+    }
+
+    function isValidSecretSubGroup(data) {
+      return isValidId(data.secretGroupId) &&
+             isValidId(data.parentMainGroupId) &&
+             data.groupName is string && data.groupName.size() >= 1 && data.groupName.size() <= 60 &&
+             (!('groupDescription' in data) || (data.groupDescription is string && data.groupDescription.size() <= 300)) &&
+             (!('groupRules' in data) || (data.groupRules is string && data.groupRules.size() <= 400)) &&
+             (!('groupImageBase64' in data) || (data.groupImageBase64 is string && data.groupImageBase64.size() <= 220000)) &&
+             isValidId(data.ownerId) &&
+             isValidStringList(data.adminIds, 1, 20) &&
+             isValidStringList(data.memberIds, 1, 20) &&
+             data.ownerId in data.adminIds &&
+             data.ownerId in data.memberIds &&
+             (!('bannedIds' in data) || isValidStringList(data.bannedIds, 0, 20)) &&
+             isValidCodeKey(data.secretCodeKey) &&
+             data.secretCodeSaltBase64 is string && data.secretCodeSaltBase64.size() >= 12 && data.secretCodeSaltBase64.size() <= 128 &&
+             data.secretCodeHashBase64 is string && data.secretCodeHashBase64.size() >= 20 && data.secretCodeHashBase64.size() <= 128 &&
+             data.secretCodeIterations is int && data.secretCodeIterations >= 10000 && data.secretCodeIterations <= 500000 &&
+             data.joinApprovalRequired is bool &&
+             (!('disappearingHours' in data) || (data.disappearingHours is int && data.disappearingHours >= 0 && data.disappearingHours <= 720)) &&
+             (!('allowMemberInvite' in data) || data.allowMemberInvite is bool) &&
+             (!('allowMemberMedia' in data) || data.allowMemberMedia is bool) &&
+             (!('inviteToken' in data) || (data.inviteToken is string && data.inviteToken.size() <= 40)) &&
+             (!('inviteRevoked' in data) || data.inviteRevoked is bool) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 8a. Global Unique Secret Code Registry (atomic uniqueness, NO list, NO plaintext code/group name)
+    match /secretGroupCodes/{codeKey} {
+      allow get: if isSignedIn() && isValidCodeKey(codeKey);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidCodeKey(codeKey) &&
+                       !exists(/databases/$(database)/documents/secretGroupCodes/$(codeKey)) &&
+                       incoming().codeKey == codeKey &&
+                       isValidId(incoming().parentMainGroupId) &&
+                       isValidId(incoming().secretGroupId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().joinApprovalRequired is bool &&
+                       incoming().saltBase64 is string && incoming().saltBase64.size() >= 12 && incoming().saltBase64.size() <= 128 &&
+                       incoming().verifierHashBase64 is string && incoming().verifierHashBase64.size() >= 20 && incoming().verifierHashBase64.size() <= 128 &&
+                       incoming().iterations is int && incoming().iterations >= 10000 && incoming().iterations <= 500000 &&
+                       incoming().active is bool &&
+                       isMainGroupMember(incoming().parentMainGroupId) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow update: if isSignedIn() &&
+                       isValidCodeKey(codeKey) &&
+                       (existing().ownerId == request.auth.uid || isSecretSubGroupAdmin(existing().secretGroupId)) &&
+                       incoming().codeKey == existing().codeKey &&
+                       incoming().secretGroupId == existing().secretGroupId &&
+                       incoming().parentMainGroupId == existing().parentMainGroupId &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow delete: if isSignedIn() &&
+                       isValidCodeKey(codeKey) &&
+                       (existing().ownerId == request.auth.uid || isSecretSubGroupAdmin(existing().secretGroupId));
+    }
+
+    // 8b. Secret Sub-Groups Collection (strictly isolated to approved members only)
+    match /secretSubGroups/{secretGroupId} {
+      allow get: if isSignedIn() && isValidId(secretGroupId) && (
+        resource == null ||
+        request.auth.uid in existing().memberIds ||
+        request.auth.uid in existing().adminIds ||
+        existing().ownerId == request.auth.uid
+      );
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberIds;
+
+      allow create: if isSignedIn() &&
+                       isValidId(secretGroupId) &&
+                       incoming().secretGroupId == secretGroupId &&
+                       incoming().ownerId == request.auth.uid &&
+                       isMainGroupMember(incoming().parentMainGroupId) &&
+                       isValidSecretSubGroup(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(secretGroupId) &&
+                       incoming().secretGroupId == existing().secretGroupId &&
+                       incoming().parentMainGroupId == existing().parentMainGroupId &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time && (
+                         // Secret Group Owner or Admin full management
+                         ((existing().ownerId == request.auth.uid || request.auth.uid in existing().adminIds) &&
+                           isValidSecretSubGroup(incoming())) ||
+                         // Existing approved member: update message preview, typing status, or leave group
+                         (request.auth.uid in existing().memberIds &&
+                           !(request.auth.uid in existing().bannedIds) && (
+                             incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageSenderId', 'lastMessageSenderName', 'lastMessageAt', 'typingUid', 'typingName', 'typingAt', 'updatedAt']) ||
+                             (incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'adminIds', 'updatedAt']) &&
+                               request.auth.uid != existing().ownerId &&
+                               !(request.auth.uid in incoming().memberIds) &&
+                               incoming().memberIds.size() == existing().memberIds.size() - 1)
+                           )) ||
+                         // Mode A Direct Join: strictly requires joinApprovalRequired == false, Main Group membership, NOT banned, and matching code hash ticket
+                         (existing().joinApprovalRequired == false &&
+                           !(request.auth.uid in existing().memberIds) &&
+                           !(request.auth.uid in existing().bannedIds) &&
+                           isMainGroupMember(existing().parentMainGroupId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'updatedAt']) &&
+                           request.auth.uid in incoming().memberIds &&
+                           incoming().memberIds.size() == existing().memberIds.size() + 1 &&
+                           exists(/databases/$(database)/documents/secretSubGroups/$(secretGroupId)/joinTickets/$(request.auth.uid)) &&
+                           get(/databases/$(database)/documents/secretSubGroups/$(secretGroupId)/joinTickets/$(request.auth.uid)).data.codeHash == existing().secretCodeHashBase64)
+                       );
+
+      allow delete: if isSignedIn() && isValidId(secretGroupId) && existing().ownerId == request.auth.uid;
+
+      // 8c. Mode A Join Ticket (proves requester knew the secret code hash)
+      match /joinTickets/{ticketUid} {
+        allow get: if isOwner(ticketUid) || isSecretSubGroupAdmin(secretGroupId);
+        allow list: if false;
+        allow create, update: if isOwner(ticketUid) &&
+                                 incoming().uid == request.auth.uid &&
+                                 incoming().codeHash is string && incoming().codeHash.size() >= 20 && incoming().codeHash.size() <= 128 &&
+                                 incoming().codeKey is string && isValidCodeKey(incoming().codeKey) &&
+                                 exists(/databases/$(database)/documents/secretGroupCodes/$(incoming().codeKey)) &&
+                                 get(/databases/$(database)/documents/secretGroupCodes/$(incoming().codeKey)).data.secretGroupId == secretGroupId &&
+                                 get(/databases/$(database)/documents/secretGroupCodes/$(incoming().codeKey)).data.verifierHashBase64 == incoming().codeHash;
+        allow delete: if isOwner(ticketUid) || isSecretSubGroupAdmin(secretGroupId);
+      }
+
+      // 8d. Mode B Join Requests (Admin Approval required)
+      match /joinRequests/{requesterUid} {
+        allow get: if isOwner(requesterUid) || isSecretSubGroupAdmin(secretGroupId);
+        allow list: if isSecretSubGroupAdmin(secretGroupId);
+
+        allow create: if isOwner(requesterUid) &&
+                         incoming().requesterUid == request.auth.uid &&
+                         incoming().requesterName is string && incoming().requesterName.size() >= 1 && incoming().requesterName.size() <= 60 &&
+                         incoming().secretGroupId == secretGroupId &&
+                         isValidId(incoming().parentMainGroupId) &&
+                         isMainGroupMember(incoming().parentMainGroupId) &&
+                         incoming().status == 'pending' &&
+                         incoming().codeKey is string && isValidCodeKey(incoming().codeKey) &&
+                         incoming().verifiedCodeHash is string &&
+                         exists(/databases/$(database)/documents/secretGroupCodes/$(incoming().codeKey)) &&
+                         get(/databases/$(database)/documents/secretGroupCodes/$(incoming().codeKey)).data.secretGroupId == secretGroupId &&
+                         get(/databases/$(database)/documents/secretGroupCodes/$(incoming().codeKey)).data.verifierHashBase64 == incoming().verifiedCodeHash &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+        allow update: if isSecretSubGroupAdmin(secretGroupId) &&
+                         incoming().status in ['approved', 'rejected', 'pending'] &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+        allow delete: if isOwner(requesterUid) || isSecretSubGroupAdmin(secretGroupId);
+      }
+
+      // 8e. Completely Isolated Secret Sub-Group Messages
+      match /messages/{messageId} {
+        allow get, list: if isSecretSubGroupMember(secretGroupId);
+
+        allow create: if isSecretSubGroupMember(secretGroupId) &&
+                         isValidId(messageId) &&
+                         incoming().secretGroupId == secretGroupId &&
+                         incoming().senderId == request.auth.uid &&
+                         incoming().senderName is string && incoming().senderName.size() >= 1 && incoming().senderName.size() <= 60 &&
+                         incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 2000 &&
+                         incoming().messageType in ['text', 'system', 'image', 'video', 'voice', 'file', 'document', 'call'] &&
+                         (!('mediaBase64' in incoming()) || (incoming().mediaBase64 is string && incoming().mediaBase64.size() <= 650000)) &&
+                         (!('thumbBase64' in incoming()) || (incoming().thumbBase64 is string && incoming().thumbBase64.size() <= 140000)) &&
+                         incoming().edited is bool &&
+                         incoming().deleted is bool &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+        allow update: if isSecretSubGroupMember(secretGroupId) &&
+                         incoming().secretGroupId == existing().secretGroupId &&
+                         incoming().senderId == existing().senderId &&
+                         incoming().createdAt == existing().createdAt && (
+                           (existing().senderId == request.auth.uid &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'deleted', 'updatedAt'])) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['readByUids', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['pinnedByUids', 'updatedAt'])
+                         );
+
+        allow delete: if isSecretSubGroupMember(secretGroupId) &&
+                         (existing().senderId == request.auth.uid || isSecretSubGroupAdmin(secretGroupId));
+      }
+    }
   }
 }

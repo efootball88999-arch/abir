@@ -155,11 +155,13 @@ class PipChatMonitorService : Service() {
                         }
 
                         if (!AppForegroundTracker.isInForeground && notifiedCallIds.add(call.id)) {
+                            val isSecretCall = call.chatId.startsWith(com.example.data.BartaRepository.SECRET_CALL_CHAT_PREFIX)
                             PipNotificationHelper.showIncomingCallNotification(
                                 context = this,
                                 callId = call.id,
-                                callerName = call.callerName,
-                                isVideo = call.kind() == CallKind.VIDEO
+                                callerName = if (isSecretCall) "Private Contact" else call.callerName,
+                                isVideo = call.kind() == CallKind.VIDEO,
+                                isPrivateSecretCall = isSecretCall
                             )
                         }
                     }

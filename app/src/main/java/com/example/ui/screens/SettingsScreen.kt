@@ -772,6 +772,28 @@ fun SettingsScreen(
                         onClick = { showChatTargetLangDialog = true },
                         testTag = "settings_ai_chat_target_lang_row"
                     )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.Visibility,
+                        title = "Show Original & Translated Text",
+                        subtitle = "Display both the original Banglish/Bengali message and AI translation inside bubbles",
+                        checked = settings.showOriginalWithTranslation,
+                        onCheckedChange = { checked ->
+                            AppSettingsStore.update(context) { it.copy(showOriginalWithTranslation = checked) }
+                        },
+                        testTag = "settings_show_original_translation_switch"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.Timer,
+                        title = "Video Call Data Usage Monitor",
+                        subtitle = "Show real-time MB upload/download HUD during video calls and post-call summary",
+                        checked = settings.showCallDataUsage,
+                        onCheckedChange = { checked ->
+                            AppSettingsStore.update(context) { it.copy(showCallDataUsage = checked) }
+                        },
+                        testTag = "settings_call_data_usage_switch"
+                    )
                 }
             }
 

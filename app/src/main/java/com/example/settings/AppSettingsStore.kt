@@ -257,7 +257,9 @@ data class PipChatSettings(
     val translateSpeakLang: TranslateLanguage = TranslateLanguage.BN,
     val translateHearLang: TranslateLanguage = TranslateLanguage.EN,
     val aiChatTranslateEnabled: Boolean = false,
-    val aiChatTargetLang: ChatTranslateLanguage = ChatTranslateLanguage.EN
+    val aiChatTargetLang: ChatTranslateLanguage = ChatTranslateLanguage.EN,
+    val showOriginalWithTranslation: Boolean = true,
+    val showCallDataUsage: Boolean = true
 )
 
 object AppSettingsStore {
@@ -283,10 +285,15 @@ object AppSettingsStore {
     private val KEY_TRANSLATE_HEAR = stringPreferencesKey("translate_hear_lang")
     private val KEY_AI_CHAT_TRANSLATE = booleanPreferencesKey("ai_chat_translate_enabled")
     private val KEY_AI_CHAT_TARGET_LANG = stringPreferencesKey("ai_chat_target_lang")
+    private val KEY_SHOW_ORIGINAL_TR = booleanPreferencesKey("show_original_with_translation")
+    private val KEY_SHOW_CALL_DATA_USAGE = booleanPreferencesKey("show_call_data_usage")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _settings = MutableStateFlow(PipChatSettings())
     val settings: StateFlow<PipChatSettings> = _settings.asStateFlow()
+
+    private val _settingsLoaded = MutableStateFlow(false)
+    val settingsLoaded: StateFlow<Boolean> = _settingsLoaded.asStateFlow()
 
     @Volatile
     private var loaded = false
@@ -334,10 +341,16 @@ object AppSettingsStore {
                 translateSpeakLang = TranslateLanguage.fromCode(prefs[KEY_TRANSLATE_SPEAK] ?: TranslateLanguage.BN.code),
                 translateHearLang = TranslateLanguage.fromCode(prefs[KEY_TRANSLATE_HEAR] ?: TranslateLanguage.EN.code),
                 aiChatTranslateEnabled = prefs[KEY_AI_CHAT_TRANSLATE] ?: false,
-                aiChatTargetLang = ChatTranslateLanguage.fromCode(prefs[KEY_AI_CHAT_TARGET_LANG] ?: ChatTranslateLanguage.EN.code)
+                aiChatTargetLang = ChatTranslateLanguage.fromCode(prefs[KEY_AI_CHAT_TARGET_LANG] ?: ChatTranslateLanguage.EN.code),
+                showOriginalWithTranslation = prefs[KEY_SHOW_ORIGINAL_TR] ?: true,
+                showCallDataUsage = prefs[KEY_SHOW_CALL_DATA_USAGE] ?: true
             )
+            // Keep fast locale pref synced so next attachBaseContext matches DataStore without recreate().
+            appContext.getSharedPreferences(PREFS_FAST, Context.MODE_PRIVATE)
+                .edit().putString(KEY_FAST_LANG, mapped.language.code).apply()
             _settings.value = mapped
             loaded = true
+            _settingsLoaded.value = true
         }
     }
 
@@ -368,6 +381,8 @@ object AppSettingsStore {
                 prefs[KEY_TRANSLATE_HEAR] = next.translateHearLang.code
                 prefs[KEY_AI_CHAT_TRANSLATE] = next.aiChatTranslateEnabled
                 prefs[KEY_AI_CHAT_TARGET_LANG] = next.aiChatTargetLang.code
+                prefs[KEY_SHOW_ORIGINAL_TR] = next.showOriginalWithTranslation
+                prefs[KEY_SHOW_CALL_DATA_USAGE] = next.showCallDataUsage
             }
         }
     }
@@ -404,5 +419,48 @@ object AppSettingsStore {
         clearDir(context.cacheDir)
         clearDir(context.externalCacheDir)
         return computeCacheSizeBytes(context)
+    }
+}
+
+/**
+ * Per-chat translation language and auto-translate preference store (local SharedPreferences).
+ */
+object PerChatTranslateStore {
+    private const val PREFS_NAME = "pipvoice_per_chat_translate"
+
+    fun getLanguage(context: Context, chatId: String, fallback: ChatTranslateLanguage): ChatTranslateLanguage {
+        if (chatId.isBlank()) return fallback
+        val code = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString("lang_$chatId", null)
+        return if (code.isNullOrBlank()) fallback else ChatTranslateLanguage.fromCode(code)
+    }
+
+    fun setLanguage(context: Context, chatId: String, lang: ChatTranslateLanguage) {
+        if (chatId.isBlank()) return
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString("lang_$chatId", lang.code)
+            .apply()
+    }
+
+    fun isAutoEnabled(context: Context, chatId: String, fallback: Boolean): Boolean {
+        if (chatId.isBlank()) return fallback
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return if (prefs.contains("auto_$chatId")) {
+            prefs.getBoolean("auto_$chatId", fallback)
+        } else {
+            fallback
+        }
+    }
+
+    fun setAutoEnabled(context: Context, chatId: String, enabled: Boolean) {
+        if (chatId.isBlank()) return
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("auto_$chatId", enabled)
+            .apply()
     }
 }
