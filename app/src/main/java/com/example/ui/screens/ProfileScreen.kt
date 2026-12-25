@@ -331,9 +331,7 @@ fun ProfileScreen(
             contentAlignment = Alignment.TopCenter
         ) {
             if (profileState is UiState.Loading) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
+                Box(modifier = Modifier.fillMaxSize())
             } else {
                 Column(
                     modifier = Modifier

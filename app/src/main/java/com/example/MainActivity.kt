@@ -100,6 +100,7 @@ import com.example.auth.SavedAccountsStore
 import com.example.auth.authStateFlow
 import com.example.ui.components.AccountSwitcherSheet
 import com.example.data.BartaAccountRepository
+import com.example.data.BartaInstantCache
 import com.example.data.BartaRepository
 import com.example.model.CallKind
 import com.example.model.CallSession
@@ -236,6 +237,11 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         AppAppearanceStore.load(this)
         AppSettingsStore.load(this)
+        val initialUid = Firebase.auth.currentUser?.uid
+        BartaInstantCache.attachContext(applicationContext)
+        if (!initialUid.isNullOrBlank()) {
+            BartaInstantCache.preloadSync(applicationContext, initialUid)
+        }
         if (intent?.hasExtra(PipNotificationHelper.EXTRA_OPEN_CALL_ID) == true) {
             setCallWindowFlags(true)
         }
@@ -483,8 +489,10 @@ fun BartaAppNavigation(
     LaunchedEffect(user?.uid) {
         val nextUid = user?.uid
         if (previousUid != null && previousUid != nextUid) {
+            val oldUid = previousUid
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
+            BartaInstantCache.clearOnSignOut(context, oldUid)
             withContext(Dispatchers.IO) {
                 SecretSessionManager.lockAll(context)
             }
@@ -492,6 +500,9 @@ fun BartaAppNavigation(
             ActiveCallService.stop(context)
             onUpdateActiveCallPipState(false, false)
             onUpdateCallSecureProtection(false, null)
+        }
+        if (!nextUid.isNullOrBlank()) {
+            BartaInstantCache.preloadSync(context, nextUid)
         }
         previousUid = nextUid
     }
@@ -583,6 +594,7 @@ private fun AuthenticatedBartaApp(
 
     LaunchedEffect(uid, appSettings.backgroundServiceEnabled, notifPermGranted) {
         if (appSettings.backgroundServiceEnabled && notifPermGranted) {
+            delay(1500L)
             PipChatMonitorService.startIfAllowed(context)
         } else {
             PipChatMonitorService.stop(context)
@@ -600,9 +612,23 @@ private fun AuthenticatedBartaApp(
         BartaRepository(dbInstance)
     }
 
+    val topChatIdsKey = remember(forwardTargetChats) {
+        forwardTargetChats.take(10).joinToString(",") { it.id }
+    }
+    LaunchedEffect(uid, topChatIdsKey) {
+        if (topChatIdsKey.isBlank()) return@LaunchedEffect
+        val topIds = topChatIdsKey.split(",").filter { it.isNotBlank() }
+        // Warm compact snapshots and Firestore offline cache silently on IO so tapping any chat is 0ms
+        withContext(Dispatchers.IO) {
+            BartaInstantCache.preloadChatDiskSnapshots(context, uid, topIds)
+            delay(180L)
+            BartaInstantCache.warmTopChatsFromFirestoreCache(dbInstance, uid, topIds, maxChats = 10)
+        }
+    }
+
     LaunchedEffect(uid) {
         mainViewModel.ensureInitialized(user, selfTitle, selfWelcome)
-        delay(500L)
+        delay(1200L)
         ReactionSettingsStore.syncFromRemote(context, dbInstance, uid)
         PrivacySecurityStore.syncFromRemote(context, dbInstance, uid)
         accountRepository.upsertCurrentDeviceSession(context)
@@ -618,19 +644,22 @@ private fun AuthenticatedBartaApp(
     ) {
         val readyUid = currentProfile?.userId.orEmpty()
         if (readyUid == uid) {
-            PendingRegistrationStore.applyIfPresent(
-                firestore = dbInstance,
-                uid = uid,
-                repository = bartaRepository
-            )
-            val details = PendingRegistrationStore.loadAccountDetails(dbInstance, uid)
-            SavedAccountsStore.upsertAccount(
-                context = context,
-                user = user,
-                profile = currentProfile,
-                phoneOverride = details?.phoneNumber.orEmpty(),
-                emailOverride = details?.emailHint.orEmpty()
-            )
+            delay(1200L)
+            withContext(Dispatchers.IO) {
+                PendingRegistrationStore.applyIfPresent(
+                    firestore = dbInstance,
+                    uid = uid,
+                    repository = bartaRepository
+                )
+                val details = PendingRegistrationStore.loadAccountDetails(dbInstance, uid)
+                SavedAccountsStore.upsertAccount(
+                    context = context,
+                    user = user,
+                    profile = currentProfile,
+                    phoneOverride = details?.phoneNumber.orEmpty(),
+                    emailOverride = details?.emailHint.orEmpty()
+                )
+            }
         }
     }
 
@@ -705,9 +734,11 @@ private fun AuthenticatedBartaApp(
         val databaseId = context.getString(R.string.firestore_database_id)
         AppUpdateRepository(FirebaseFirestore.getInstance(databaseId), Firebase.auth)
     }
-    val latestRelease by remember(appUpdateRepo) {
-        appUpdateRepo.observeLatestRelease()
-    }.collectAsStateWithLifecycle(initialValue = null)
+    var latestRelease by remember(appUpdateRepo) { mutableStateOf<AppRelease?>(null) }
+    LaunchedEffect(appUpdateRepo) {
+        delay(1800L)
+        appUpdateRepo.observeLatestRelease().collect { latestRelease = it }
+    }
     val isOwnerUser = remember(user) { isAppOwner(user) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     val updateNotifDefaultTitle = stringResource(R.string.update_available_title)

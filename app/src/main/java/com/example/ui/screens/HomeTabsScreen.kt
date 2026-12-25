@@ -702,14 +702,7 @@ private fun ChatsTabContent(
 
         when (chatsState) {
             is UiState.Loading -> item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 48.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = PipBlue)
-                }
+                Spacer(modifier = Modifier.height(1.dp))
             }
             is UiState.Error -> item {
                 Text(
@@ -1006,9 +999,7 @@ private fun ContactsTabContent(
             .testTag("contacts_pull_to_refresh")
     ) {
     when (contactsState) {
-        is UiState.Loading -> Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = PipBlue)
-        }
+        is UiState.Loading -> Box(modifier = Modifier.fillMaxSize())
         is UiState.Error -> Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), contentAlignment = Alignment.Center) {
             Text(text = contactsState.message, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
         }
@@ -1111,9 +1102,7 @@ private fun CallsTabContent(
             .testTag("calls_pull_to_refresh")
     ) {
     when (callsState) {
-        is UiState.Loading -> Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = PipBlue)
-        }
+        is UiState.Loading -> Box(modifier = Modifier.fillMaxSize())
         is UiState.Error -> Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), contentAlignment = Alignment.Center) {
             Text(text = callsState.message, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
         }

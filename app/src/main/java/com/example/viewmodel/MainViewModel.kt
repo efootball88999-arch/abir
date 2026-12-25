@@ -3,6 +3,7 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.BartaInstantCache
 import com.example.data.BartaRepository
 import com.example.model.CallKind
 import com.example.model.CallSession
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -65,11 +67,24 @@ class MainViewModel(
     private val _events = MutableSharedFlow<MainEvent>(extraBufferCapacity = 8)
     val events = _events.asSharedFlow()
 
+    private val initialProfile: UserProfile? = BartaInstantCache.getProfile(currentUserId)
+    private val initialChats: List<Chat>? = BartaInstantCache.getChats(currentUserId)
+    private val initialContacts: List<Contact>? = BartaInstantCache.getContacts(currentUserId)
+    private val initialCalls: List<CallSession>? = BartaInstantCache.getCalls(currentUserId)
+
     val profileState: StateFlow<UiState<UserProfile?>> = repository.observeMyProfile(currentUserId)
-        .toUiStateFlow("Failed to load profile")
+        .onEach { BartaInstantCache.putProfile(currentUserId, it) }
+        .toUiStateFlow(
+            fallbackMessage = "Failed to load profile",
+            initialData = UiState.Success(initialProfile)
+        )
 
     val allChatsState: StateFlow<UiState<List<Chat>>> = repository.observeChats(currentUserId)
-        .toUiStateFlow("Failed to load chats")
+        .onEach { BartaInstantCache.putChats(currentUserId, it) }
+        .toUiStateFlow(
+            fallbackMessage = "Failed to load chats",
+            initialData = UiState.Success(initialChats.orEmpty())
+        )
 
     private val _starredMessages = MutableStateFlow<List<com.example.model.ChatMessage>>(emptyList())
     val starredMessages: StateFlow<List<com.example.model.ChatMessage>> = _starredMessages.asStateFlow()
@@ -100,12 +115,16 @@ class MainViewModel(
         }
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-        initialValue = UiState.Loading
+        started = SharingStarted.Eagerly,
+        initialValue = UiState.Success(initialChats.orEmpty())
     )
 
     val contactsState: StateFlow<UiState<List<Contact>>> = repository.observeContacts(currentUserId)
-        .toUiStateFlow("Failed to load contacts")
+        .onEach { BartaInstantCache.putContacts(currentUserId, it) }
+        .toUiStateFlow(
+            fallbackMessage = "Failed to load contacts",
+            initialData = UiState.Success(initialContacts.orEmpty())
+        )
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val peerHandlesByUid: StateFlow<Map<String, com.example.model.UserHandle>> = contactsState
@@ -116,7 +135,7 @@ class MainViewModel(
                     if (h.length >= 3) c.contactUid to h else null
                 }
                 ?.distinctBy { it.first }
-                ?.take(25)
+                ?.take(15)
                 ?.sortedBy { it.first }
                 .orEmpty()
         }
@@ -150,7 +169,7 @@ class MainViewModel(
                 ?.filter { it.lastMessageSenderId.isNotBlank() && it.lastMessageSenderId != currentUserId }
                 ?.map { it.id }
                 ?.distinct()
-                ?.take(15)
+                ?.take(8)
                 ?.sorted()
                 .orEmpty()
         }
@@ -179,7 +198,11 @@ class MainViewModel(
         )
 
     val callsState: StateFlow<UiState<List<CallSession>>> = repository.observeCalls(currentUserId)
-        .toUiStateFlow("Failed to load calls")
+        .onEach { BartaInstantCache.putCalls(currentUserId, it) }
+        .toUiStateFlow(
+            fallbackMessage = "Failed to load calls",
+            initialData = UiState.Success(initialCalls.orEmpty())
+        )
 
     val incomingCall: StateFlow<CallSession?> = callsState
         .map { state ->
@@ -422,8 +445,15 @@ class MainViewModel(
         }
     }
 
-    private fun <T> Flow<T>.toUiStateFlow(fallbackMessage: String): StateFlow<UiState<T>> =
-        map<T, UiState<T>> { UiState.Success(it) }
+    private fun <T> Flow<T>.toUiStateFlow(
+        fallbackMessage: String,
+        initialData: UiState<T> = UiState.Loading
+    ): StateFlow<UiState<T>> {
+        var hasValue = initialData is UiState.Success
+        return map<T, UiState<T>> {
+            hasValue = true
+            UiState.Success(it)
+        }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
                     .filterIsInstance<FirebaseFirestoreException>()
@@ -431,13 +461,16 @@ class MainViewModel(
                 if (firestoreError == null && error is CancellationException) throw error
                 val rootError = firestoreError ?: error
                 Log.w(TAG, fallbackMessage, rootError)
-                emit(UiState.Error(rootError.localizedMessage ?: fallbackMessage))
+                if (!hasValue) {
+                    emit(UiState.Error(rootError.localizedMessage ?: fallbackMessage))
+                }
             }
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-                initialValue = UiState.Loading
+                started = SharingStarted.Eagerly,
+                initialValue = initialData
             )
+    }
 
     private companion object {
         const val TAG = "MainVM"

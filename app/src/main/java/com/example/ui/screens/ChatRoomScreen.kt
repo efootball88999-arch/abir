@@ -1340,12 +1340,7 @@ fun ChatRoomScreen(
             ) {
                 Box(modifier = Modifier.weight(1f)) {
                     when (messagesState) {
-                        is UiState.Loading -> Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator()
-                        }
+                        is UiState.Loading -> Box(modifier = Modifier.fillMaxSize())
                         is UiState.Error -> Box(
                             modifier = Modifier
                                 .fillMaxSize()

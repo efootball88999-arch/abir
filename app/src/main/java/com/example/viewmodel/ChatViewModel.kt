@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.ai.ChatAiTranslator
 import com.example.ai.GroupAiAssistant
 import com.example.ai.SpamCheckResult
+import com.example.data.BartaInstantCache
 import com.example.data.BartaRepository
 import com.example.group.EditHistoryEntry
 import com.example.group.FoldedGroupState
@@ -75,8 +76,15 @@ class ChatViewModel(
     private val currentUserId: String
 ) : ViewModel() {
 
+    private val cachedChat: Chat? = BartaInstantCache.getChat(currentUserId, chatId)
+    private val cachedMessages: List<ChatMessage>? = BartaInstantCache.getMessages(currentUserId, chatId)
+    private val cachedProfile: UserProfile? = BartaInstantCache.getProfile(currentUserId)
+
     val chatState: StateFlow<UiState<Chat?>> = repository.observeChat(chatId, currentUserId)
-        .map<Chat?, UiState<Chat?>> { UiState.Success(it) }
+        .map<Chat?, UiState<Chat?>> { chat ->
+            if (chat != null) BartaInstantCache.putChat(currentUserId, chat)
+            UiState.Success(chat)
+        }
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
                 .filterIsInstance<FirebaseFirestoreException>()
@@ -84,16 +92,21 @@ class ChatViewModel(
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
             Log.w(TAG, "Error observing chat", rootError)
-            emit(UiState.Error(rootError.localizedMessage ?: "Failed to load chat"))
+            if (cachedChat != null) {
+                emit(UiState.Success(cachedChat))
+            } else {
+                emit(UiState.Error(rootError.localizedMessage ?: "Failed to load chat"))
+            }
         }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.Eagerly,
-            initialValue = UiState.Loading
+            initialValue = UiState.Success(cachedChat)
         )
 
     val messagesState: StateFlow<UiState<List<ChatMessage>>> = repository.observeMessages(chatId, currentUserId)
         .map<List<ChatMessage>, UiState<List<ChatMessage>>> { list ->
+            BartaInstantCache.putMessages(currentUserId, chatId, list)
             markUnreadMessages(list)
             UiState.Success(list)
         }
@@ -104,27 +117,35 @@ class ChatViewModel(
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
             Log.w(TAG, "Error observing messages", rootError)
-            emit(UiState.Error(rootError.localizedMessage ?: "Failed to load messages"))
+            val fallback = BartaInstantCache.getMessages(currentUserId, chatId) ?: cachedMessages
+            if (fallback != null) {
+                emit(UiState.Success(fallback))
+            } else {
+                emit(UiState.Error(rootError.localizedMessage ?: "Failed to load messages"))
+            }
         }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.Eagerly,
-            initialValue = UiState.Loading
+            initialValue = UiState.Success(cachedMessages.orEmpty())
         )
 
     val profileState: StateFlow<UiState<UserProfile?>> = repository.observeMyProfile(currentUserId)
-        .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
+        .map<UserProfile?, UiState<UserProfile?>> { profile ->
+            BartaInstantCache.putProfile(currentUserId, profile)
+            UiState.Success(profile)
+        }
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
                 .filterIsInstance<FirebaseFirestoreException>()
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
-            emit(UiState.Success(null))
+            emit(UiState.Success(cachedProfile))
         }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.Eagerly,
-            initialValue = UiState.Loading
+            initialValue = UiState.Success(cachedProfile)
         )
 
     private val _draftText = MutableStateFlow("")
