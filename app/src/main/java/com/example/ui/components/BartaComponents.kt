@@ -125,11 +125,26 @@ fun BartaAvatar(
     val colors = LocalBartaColors.current
     val bgColor = parseColorSafe(colorHex, MaterialTheme.colorScheme.primary)
     val initial = name.trim().firstOrNull()?.uppercase() ?: "A"
-    val photoBitmap = remember(photoBase64) {
+    val cachedAvatar = remember(photoBase64, chatKind) {
         if (photoBase64.isNotBlank() && chatKind != ChatKind.SELF && chatKind != ChatKind.GROUP) {
-            MediaAttachmentHelper.decodeBase64Bitmap(photoBase64)
+            MediaAttachmentHelper.getCachedBase64Bitmap(photoBase64)
         } else {
             null
+        }
+    }
+    val photoBitmap by androidx.compose.runtime.produceState(
+        initialValue = cachedAvatar,
+        key1 = photoBase64,
+        key2 = chatKind
+    ) {
+        if (cachedAvatar != null) {
+            value = cachedAvatar
+        } else if (photoBase64.isNotBlank() && chatKind != ChatKind.SELF && chatKind != ChatKind.GROUP) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                MediaAttachmentHelper.decodeBase64Bitmap(photoBase64, maxDim = 256)
+            }
+        } else {
+            value = null
         }
     }
 
@@ -156,6 +171,7 @@ fun BartaAvatar(
                 .background(bgColor),
             contentAlignment = Alignment.Center
         ) {
+            val avatarBmp = photoBitmap
             when {
                 chatKind == ChatKind.SELF -> Icon(
                     imageVector = Icons.Filled.Bookmark,
@@ -169,8 +185,8 @@ fun BartaAvatar(
                     tint = Color.White,
                     modifier = Modifier.size(size * 0.52f)
                 )
-                photoBitmap != null -> Image(
-                    bitmap = photoBitmap.asImageBitmap(),
+                avatarBmp != null -> Image(
+                    bitmap = avatarBmp.asImageBitmap(),
                     contentDescription = name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

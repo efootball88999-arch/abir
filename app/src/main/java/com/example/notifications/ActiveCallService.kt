@@ -130,7 +130,11 @@ class ActiveCallService : Service() {
         private const val EXTRA_PEER_NAME = "extra_peer_name"
         private const val EXTRA_IS_VIDEO = "extra_is_video"
 
+        @Volatile
+        private var isRunning: Boolean = false
+
         fun start(context: Context, callId: String, peerName: String, isVideo: Boolean) {
+            isRunning = true
             val intent = Intent(context, ActiveCallService::class.java).apply {
                 putExtra(EXTRA_CALL_ID, callId)
                 putExtra(EXTRA_PEER_NAME, peerName)
@@ -143,11 +147,14 @@ class ActiveCallService : Service() {
                     context.startService(intent)
                 }
             } catch (t: Throwable) {
+                isRunning = false
                 Log.w(TAG, "Failed to start ActiveCallService", t)
             }
         }
 
         fun stop(context: Context) {
+            if (!isRunning) return
+            isRunning = false
             try {
                 val intent = Intent(context, ActiveCallService::class.java).apply {
                     action = ACTION_STOP

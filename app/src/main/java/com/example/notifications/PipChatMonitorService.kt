@@ -170,6 +170,7 @@ class PipChatMonitorService : Service() {
     }
 
     override fun onDestroy() {
+        isRunning = false
         chatsListener?.remove()
         chatsListener = null
         callsListener?.remove()
@@ -181,8 +182,12 @@ class PipChatMonitorService : Service() {
         private const val TAG = "PipMonitorSvc"
         private const val ACTION_STOP = "com.example.notifications.ACTION_STOP"
 
+        @Volatile
+        private var isRunning: Boolean = false
+
         fun startIfAllowed(context: Context) {
             if (!PipNotificationHelper.hasNotificationPermission(context)) return
+            isRunning = true
             val intent = Intent(context, PipChatMonitorService::class.java)
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -191,11 +196,14 @@ class PipChatMonitorService : Service() {
                     context.startService(intent)
                 }
             } catch (t: Throwable) {
+                isRunning = false
                 Log.w(TAG, "Failed to start monitor service", t)
             }
         }
 
         fun stop(context: Context) {
+            if (!isRunning) return
+            isRunning = false
             try {
                 context.stopService(Intent(context, PipChatMonitorService::class.java))
             } catch (_: Throwable) {

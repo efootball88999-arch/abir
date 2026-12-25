@@ -682,76 +682,6 @@ fun ProfileScreen(
                         }
                     }
 
-                    // Theme & Accent Appearance Customization
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Palette,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = stringResource(R.string.profile_theme_section),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                AppThemeMode.entries.forEach { mode ->
-                                    FilterChip(
-                                        selected = appearance.themeMode == mode,
-                                        onClick = { AppAppearanceStore.setThemeMode(context, mode) },
-                                        label = { Text(mode.labelBn) },
-                                        modifier = Modifier.testTag("theme_mode_${mode.raw}")
-                                    )
-                                }
-                            }
-
-                            Text(
-                                text = stringResource(R.string.profile_accent_section),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                AppAccentStyle.entries.forEach { style ->
-                                    FilterChip(
-                                        selected = appearance.accentStyle == style,
-                                        onClick = { AppAppearanceStore.setAccentStyle(context, style) },
-                                        leadingIcon = {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(14.dp)
-                                                    .clip(CircleShape)
-                                                    .background(style.primaryLight)
-                                            )
-                                        },
-                                        label = { Text(style.labelBn) },
-                                        modifier = Modifier.testTag("accent_style_${style.raw}")
-                                    )
-                                }
-                            }
-                        }
-                    }
-
                     // Auto-populated & editable Account Details from registration
                     Surface(
                         shape = RoundedCornerShape(18.dp),
@@ -930,44 +860,6 @@ fun ProfileScreen(
                         } else {
                             Text(stringResource(R.string.profile_save_button))
                         }
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    OutlinedButton(
-                        onClick = onOpenAccountSwitcher,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("profile_switch_account_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.SwitchAccount,
-                            contentDescription = null
-                        )
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text(text = "Switch / Add Account")
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    OutlinedButton(
-                        onClick = { signOutUser(credentialManager, scope) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("sign_out_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text(
-                            text = stringResource(R.string.action_sign_out),
-                            color = MaterialTheme.colorScheme.error
-                        )
                     }
                 }
             }

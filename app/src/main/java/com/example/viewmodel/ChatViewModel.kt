@@ -691,17 +691,27 @@ class ChatViewModel(
         message: ChatMessage,
         targetLang: ChatTranslateLanguage
     ): Result<com.example.ai.VoiceTranslationPayload> {
+        val existingPayload = com.example.ai.VoiceTranslationPayload.decode(message.text)
+        val transcriptHint = existingPayload?.originalTranscript?.ifBlank { existingPayload.translatedText }
+            ?.takeIf { it.isNotBlank() }
         val file = com.example.media.VoiceNoteRecorder.getPlayableVoiceFile(
             context = context.applicationContext,
             messageId = message.id,
             mediaBase64 = message.mediaBase64,
             mimeType = message.mediaMimeType,
             localMediaUri = message.localMediaUri
-        ) ?: return Result.failure(IllegalStateException("Voice file is not available locally yet."))
+        )
+        if (file == null) {
+            if (!transcriptHint.isNullOrBlank()) {
+                return com.example.ai.VoiceAiTranslator.translateTranscriptOnDevice(transcriptHint, targetLang)
+            }
+            return Result.failure(IllegalStateException("Voice file is not available locally yet."))
+        }
         return com.example.ai.VoiceAiTranslator.translateAudioFile(
             audioFile = file,
             mimeType = message.mediaMimeType,
-            targetLang = targetLang
+            targetLang = targetLang,
+            transcriptHint = transcriptHint
         )
     }
 

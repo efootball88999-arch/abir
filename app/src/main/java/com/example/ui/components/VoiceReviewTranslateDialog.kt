@@ -1,5 +1,11 @@
 package com.example.ui.components
 
+import android.content.Intent
+import android.media.MediaPlayer
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,6 +15,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -17,8 +25,10 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
@@ -29,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,15 +57,27 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ai.VoiceAiTranslator
+import com.example.ai.VoiceAppCheckException
 import com.example.ai.VoiceTranslationPayload
 import com.example.media.MediaAttachmentHelper
 import com.example.media.PreparedMedia
 import com.example.settings.ChatTranslateLanguage
+import com.example.ui.theme.AppPopupShape
 import kotlinx.coroutines.launch
-import android.media.MediaPlayer
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.ui.graphics.RectangleShape
+
+private data class SpokenLocaleOption(
+    val code: String,
+    val bcp47: String,
+    val label: String
+)
+
+private val SPOKEN_LOCALES = listOf(
+    SpokenLocaleOption("bn", "bn-BD", "বাংলা"),
+    SpokenLocaleOption("en", "en-US", "English"),
+    SpokenLocaleOption("hi", "hi-IN", "हिन्दी"),
+    SpokenLocaleOption("ar", "ar-SA", "العربية")
+)
 
 /**
  * Pre-send Voice Review & AI Translation dialog.
@@ -62,6 +85,8 @@ import androidx.compose.ui.graphics.RectangleShape
  *  - Play their Original recorded voice note
  *  - Choose the target translation language
  *  - Translate the voice via AI (Firebase AI Logic Gemini multimodal audio)
+ *  - Automatically switch to real on-device SpeechRecognizer + ML Kit translation
+ *    when cloud App Check is rejected on an unverified/sideloaded build
  *  - Listen to the Translated voice clearly (via TTS)
  *  - Send either Original-only or Original + AI Translation
  */
@@ -84,6 +109,19 @@ fun VoiceReviewTranslateDialog(
     var translation by remember { mutableStateOf<VoiceTranslationPayload?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
+    var showOnDeviceFallback by remember { mutableStateOf(false) }
+    var manualTranscript by remember { mutableStateOf("") }
+    var spokenLocale by remember {
+        mutableStateOf(
+            if (initialTargetLang == ChatTranslateLanguage.BN) SPOKEN_LOCALES[1] else SPOKEN_LOCALES[0]
+        )
+    }
+    var isListening by remember { mutableStateOf(false) }
+    var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+    val recognitionAvailable = remember(context) {
+        runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
+    }
+
     var isPlayingOriginal by remember { mutableStateOf(false) }
     var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
 
@@ -100,14 +138,107 @@ fun VoiceReviewTranslateDialog(
         isPlayingOriginal = false
     }
 
+    fun stopListening() {
+        try {
+            speechRecognizer?.stopListening()
+        } catch (_: Throwable) {
+        }
+        try {
+            speechRecognizer?.destroy()
+        } catch (_: Throwable) {
+        }
+        speechRecognizer = null
+        isListening = false
+    }
+
+    fun startOnDeviceDictation() {
+        stopOriginal()
+        voiceReader.stop()
+        errorMsg = null
+        if (!recognitionAvailable) {
+            errorMsg = "Speech recognition is not available on this device. Please type the text below."
+            return
+        }
+        stopListening()
+        runCatching {
+            val sr = SpeechRecognizer.createSpeechRecognizer(context).apply {
+                setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        isListening = true
+                    }
+
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {
+                        isListening = false
+                    }
+
+                    override fun onError(error: Int) {
+                        isListening = false
+                        errorMsg = when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH,
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                                "No clear speech detected. Tap Speak Again or type your message."
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                                "Microphone permission is required for dictation."
+                            SpeechRecognizer.ERROR_NETWORK,
+                            SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                                "Speech recognition network error. You can type the text instead."
+                            else -> "Dictation stopped. You can retry or type the text."
+                        }
+                    }
+
+                    override fun onResults(results: Bundle?) {
+                        isListening = false
+                        val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        val spoken = matches?.firstOrNull()?.trim().orEmpty()
+                        if (spoken.isNotBlank()) {
+                            manualTranscript = spoken
+                            errorMsg = null
+                        }
+                    }
+
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val partial = partialResults
+                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()
+                            ?.trim()
+                            .orEmpty()
+                        if (partial.isNotBlank()) {
+                            manualTranscript = partial
+                        }
+                    }
+
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+            }
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, spokenLocale.bcp47)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, spokenLocale.bcp47)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            }
+            speechRecognizer = sr
+            isListening = true
+            sr.startListening(intent)
+        }.onFailure {
+            stopListening()
+            errorMsg = "Could not start voice dictation. Please type the text below."
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
+            stopListening()
             stopOriginal()
             voiceReader.stop()
         }
     }
 
     fun toggleOriginal() {
+        stopListening()
         voiceReader.stop()
         if (isPlayingOriginal) {
             stopOriginal()
@@ -132,7 +263,7 @@ fun VoiceReviewTranslateDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = com.example.ui.theme.AppPopupShape.Dialog,
+        shape = AppPopupShape.Dialog,
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -221,14 +352,28 @@ fun VoiceReviewTranslateDialog(
                 Button(
                     onClick = {
                         if (isTranslating) return@Button
+                        stopListening()
                         errorMsg = null
                         scope.launch {
                             isTranslating = true
-                            onTranslate(selectedLang)
+                            val result = if (manualTranscript.isNotBlank() && showOnDeviceFallback) {
+                                VoiceAiTranslator.translateTranscriptOnDevice(
+                                    transcript = manualTranscript,
+                                    targetLang = selectedLang,
+                                    sourceLangCode = spokenLocale.code
+                                )
+                            } else {
+                                onTranslate(selectedLang)
+                            }
+                            result
                                 .onSuccess { payload ->
                                     translation = payload
+                                    errorMsg = null
                                 }
                                 .onFailure { err ->
+                                    if (err is VoiceAppCheckException) {
+                                        showOnDeviceFallback = true
+                                    }
                                     errorMsg = err.localizedMessage ?: "Voice translation failed."
                                 }
                             isTranslating = false
@@ -250,7 +395,13 @@ fun VoiceReviewTranslateDialog(
                     } else {
                         Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Translate to ${selectedLang.nativeLabel}")
+                        Text(
+                            if (showOnDeviceFallback && manualTranscript.isNotBlank()) {
+                                "Translate On-Device to ${selectedLang.nativeLabel}"
+                            } else {
+                                "Translate to ${selectedLang.nativeLabel}"
+                            }
+                        )
                     }
                 }
 
@@ -260,6 +411,124 @@ fun VoiceReviewTranslateDialog(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
+                }
+
+                if (!showOnDeviceFallback) {
+                    TextButton(
+                        onClick = {
+                            showOnDeviceFallback = true
+                            errorMsg = null
+                        },
+                        modifier = Modifier.testTag("voice_preview_open_ondevice_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Mic,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Use On-Device Speak / Type")
+                    }
+                }
+
+                if (showOnDeviceFallback) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("voice_preview_ondevice_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "On-Device Translate (No App Check needed)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Spoken language:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                items(SPOKEN_LOCALES, key = { it.code }) { opt ->
+                                    FilterChip(
+                                        selected = spokenLocale.code == opt.code,
+                                        onClick = { spokenLocale = opt },
+                                        label = { Text(opt.label) },
+                                        modifier = Modifier.testTag("voice_spoken_lang_${opt.code}")
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    if (isListening) stopListening() else startOnDeviceDictation()
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("voice_preview_dictate_btn")
+                            ) {
+                                Icon(
+                                    imageVector = if (isListening) Icons.Filled.Stop else Icons.Filled.Mic,
+                                    contentDescription = if (isListening) "Stop listening" else "Speak to transcribe",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (isListening) "Listening... Tap to Stop" else "Speak to Transcribe")
+                            }
+                            OutlinedTextField(
+                                value = manualTranscript,
+                                onValueChange = { manualTranscript = it },
+                                label = { Text("Transcript text") },
+                                placeholder = { Text("Tap Speak or type what you said...") },
+                                minLines = 2,
+                                maxLines = 4,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("voice_preview_transcript_input")
+                            )
+                            Button(
+                                onClick = {
+                                    if (isTranslating) return@Button
+                                    stopListening()
+                                    errorMsg = null
+                                    scope.launch {
+                                        isTranslating = true
+                                        VoiceAiTranslator.translateTranscriptOnDevice(
+                                            transcript = manualTranscript,
+                                            targetLang = selectedLang,
+                                            sourceLangCode = spokenLocale.code
+                                        ).onSuccess { payload ->
+                                            translation = payload
+                                            errorMsg = null
+                                        }.onFailure { err ->
+                                            errorMsg = err.localizedMessage ?: "On-device translation failed."
+                                        }
+                                        isTranslating = false
+                                    }
+                                },
+                                enabled = !isTranslating && manualTranscript.isNotBlank(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("voice_preview_ondevice_translate_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Translate,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Translate On-Device")
+                            }
+                        }
+                    }
                 }
 
                 translation?.let { payload ->

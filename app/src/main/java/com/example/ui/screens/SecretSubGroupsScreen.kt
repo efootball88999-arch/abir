@@ -590,12 +590,20 @@ internal fun SecretAvatarCircle(
     imageBase64: String,
     sizeDp: Int = 44
 ) {
-    val bmp = remember(imageBase64) {
+    val cachedBmp = remember(imageBase64) {
         if (imageBase64.isBlank()) null
-        else runCatching {
-            val bytes = Base64.decode(imageBase64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        }.getOrNull()
+        else com.example.media.MediaAttachmentHelper.getCachedBase64Bitmap(imageBase64)
+    }
+    val bmp by androidx.compose.runtime.produceState(initialValue = cachedBmp, key1 = imageBase64) {
+        if (cachedBmp != null) {
+            value = cachedBmp
+        } else if (imageBase64.isNotBlank()) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                com.example.media.MediaAttachmentHelper.decodeBase64Bitmap(imageBase64, maxDim = 256)
+            }
+        } else {
+            value = null
+        }
     }
     Box(
         modifier = Modifier
@@ -605,9 +613,10 @@ internal fun SecretAvatarCircle(
             .border(1.5.dp, SecretVaultColors.Emerald.copy(alpha = 0.55f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        if (bmp != null) {
+        val avatarBmp = bmp
+        if (avatarBmp != null) {
             Image(
-                bitmap = bmp.asImageBitmap(),
+                bitmap = avatarBmp.asImageBitmap(),
                 contentDescription = name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

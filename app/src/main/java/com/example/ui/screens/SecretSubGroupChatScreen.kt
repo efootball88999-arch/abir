@@ -965,10 +965,7 @@ fun SecretSubGroupChatScreen(
     // Full-screen image preview
     previewImageB64?.let { b64 ->
         val bmp = remember(b64) {
-            runCatching {
-                val bytes = Base64.decode(b64, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            }.getOrNull()
+            com.example.media.MediaAttachmentHelper.decodeBase64Bitmap(b64, maxDim = 1280)
         }
         Dialog(onDismissRequest = { previewImageB64 = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Box(
@@ -1137,12 +1134,11 @@ private fun SecretMessageBubble(
                 } else {
                     when (message.messageType) {
                         "image" -> {
-                            val bmp = remember(message.id, message.thumbBase64, message.mediaBase64) {
-                                runCatching {
-                                    val src = message.thumbBase64.ifBlank { message.mediaBase64 }
-                                    val bytes = Base64.decode(src, Base64.DEFAULT)
-                                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                                }.getOrNull()
+                            val src = remember(message.id, message.thumbBase64, message.mediaBase64) {
+                                message.thumbBase64.ifBlank { message.mediaBase64 }
+                            }
+                            val bmp = remember(src) {
+                                com.example.media.MediaAttachmentHelper.decodeBase64Bitmap(src, maxDim = 720)
                             }
                             if (bmp != null) {
                                 Image(

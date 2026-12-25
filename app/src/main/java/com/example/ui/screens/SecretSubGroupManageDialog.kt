@@ -844,12 +844,11 @@ fun SecretSubGroupManageDialog(
                                     modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp)
                                 ) {
                                     items(imageMsgs, key = { it.id }) { img ->
-                                        val bmp = remember(img.id, img.thumbBase64, img.mediaBase64) {
-                                            runCatching {
-                                                val src = img.thumbBase64.ifBlank { img.mediaBase64 }
-                                                val bytes = Base64.decode(src, Base64.DEFAULT)
-                                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                                            }.getOrNull()
+                                        val src = remember(img.id, img.thumbBase64, img.mediaBase64) {
+                                            img.thumbBase64.ifBlank { img.mediaBase64 }
+                                        }
+                                        val bmp = remember(src) {
+                                            com.example.media.MediaAttachmentHelper.decodeBase64Bitmap(src, maxDim = 320)
                                         }
                                         Box(
                                             modifier = Modifier

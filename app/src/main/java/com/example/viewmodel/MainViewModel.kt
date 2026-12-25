@@ -117,6 +117,7 @@ class MainViewModel(
                 }
                 ?.distinctBy { it.first }
                 ?.take(25)
+                ?.sortedBy { it.first }
                 .orEmpty()
         }
         .distinctUntilChanged()
@@ -150,6 +151,7 @@ class MainViewModel(
                 ?.map { it.id }
                 ?.distinct()
                 ?.take(15)
+                ?.sorted()
                 .orEmpty()
         }
         .distinctUntilChanged()

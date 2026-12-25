@@ -74,7 +74,7 @@ object MediaAttachmentHelper {
     const val MAX_CHUNKED_FILE_BYTES = 25_200_000L // ~25.2 MB max per Firestore chunked transfer
     const val MAX_CHUNKED_VIDEO_BYTES = MAX_CHUNKED_FILE_BYTES
 
-    private val bitmapCache = object : LruCache<String, Bitmap>(28) {}
+    private val bitmapCache = object : LruCache<String, Bitmap>(48) {}
 
     fun createTempCameraFileUri(context: Context, isVideo: Boolean): Uri {
         val dir = File(context.cacheDir, "camera").apply { mkdirs() }
@@ -680,15 +680,30 @@ object MediaAttachmentHelper {
     fun getCachedVideoUriIfPresent(context: Context, messageId: String): Uri? =
         getCachedFileIfPresent(context, messageId)?.let { Uri.fromFile(it) }
 
-    fun decodeBase64Bitmap(base64: String): Bitmap? {
+    private fun base64CacheKey(base64: String): String =
+        "${base64.length}_${base64.take(24)}_${base64.takeLast(16)}"
+
+    fun getCachedBase64Bitmap(base64: String): Bitmap? {
         if (base64.isBlank()) return null
-        val key = "${base64.length}_${base64.take(24)}_${base64.takeLast(16)}"
+        val cached = bitmapCache.get(base64CacheKey(base64)) ?: return null
+        return if (!cached.isRecycled) cached else null
+    }
+
+    fun decodeBase64Bitmap(base64: String, maxDim: Int = 1024): Bitmap? {
+        if (base64.isBlank()) return null
+        val key = base64CacheKey(base64)
         bitmapCache.get(key)?.let { cached ->
             if (!cached.isRecycled) return cached
         }
         return try {
             val bytes = Base64.decode(base64, Base64.DEFAULT)
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val sample = if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDim, maxDim)
+            } else 1
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
             if (bmp != null) {
                 bitmapCache.put(key, bmp)
             }

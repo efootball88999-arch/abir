@@ -149,7 +149,6 @@ fun HomeTabsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
     val snackbarHostState = remember { SnackbarHostState() }
     val bartaColors = LocalBartaColors.current
     val isDark = bartaColors.isDark
@@ -315,7 +314,7 @@ fun HomeTabsScreen(
                                 onOpenChatAppearance = onOpenChatAppearance,
                                 onOpenSettings = onOpenSettings,
                                 onOpenAccountSwitcher = onOpenAccountSwitcher,
-                                onSignOut = { signOutUser(credentialManager, scope) }
+                                onSignOut = { signOutUser(CredentialManager.create(context), scope) }
                             )
                         }
                     }
@@ -612,18 +611,16 @@ private fun ChatsTabContent(
         }
     }
 
-    // Wake up once per second only while at least one fixed-duration alert is active
-    val hasActiveTimedAlert = timedAlertExpiryByChat.values.any { it > alertTickMs }
-    LaunchedEffect(hasActiveTimedAlert, timedAlertExpiryByChat.size) {
-        if (!hasActiveTimedAlert) return@LaunchedEffect
-        while (true) {
-            delay(500L)
-            val now = System.currentTimeMillis()
-            alertTickMs = now
-            val expired = timedAlertExpiryByChat.entries.filter { it.value <= now }.map { it.key }
-            expired.forEach { timedAlertExpiryByChat.remove(it) }
-            if (timedAlertExpiryByChat.isEmpty()) break
-        }
+    // Sleep precisely until the next alert expires instead of polling every 500ms
+    val nextExpiryMs = timedAlertExpiryByChat.values.filter { it > alertTickMs }.minOrNull()
+    LaunchedEffect(nextExpiryMs) {
+        val target = nextExpiryMs ?: return@LaunchedEffect
+        val waitMs = (target - System.currentTimeMillis()).coerceAtLeast(16L)
+        delay(waitMs + 24L)
+        val now = System.currentTimeMillis()
+        alertTickMs = now
+        val expired = timedAlertExpiryByChat.entries.filter { it.value <= now }.map { it.key }
+        expired.forEach { timedAlertExpiryByChat.remove(it) }
     }
 
     PullToRefreshBox(
@@ -873,19 +870,11 @@ private fun PipMenuHubContent(
                             fontSize = 16.sp
                         )
                         Text(
-                            text = if (!profile?.handle.isNullOrBlank()) "@${profile?.handle}" else "Tap to edit profile",
+                            text = if (!profile?.handle.isNullOrBlank()) "@${profile?.handle} • Tap to edit profile" else "Tap to edit profile",
                             color = subColor,
-                            fontSize = 13.sp
-                        )
-                    }
-                    IconButton(
-                        onClick = onOpenAccountSwitcher,
-                        modifier = Modifier.testTag("menu_profile_switch_account_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.SwitchAccount,
-                            contentDescription = "Switch or add account",
-                            tint = if (isDark) LiquidGlass.AquaSoft else LiquidGlass.VioletDeep
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Icon(
@@ -907,13 +896,7 @@ private fun PipMenuHubContent(
             PipMenuRowCard(Icons.Filled.Star, "Starred Messages", "Quick access to saved messages", isDark, onStarredMessages, "menu_starred")
         }
         item {
-            PipMenuRowCard(Icons.Filled.Palette, "Chat Appearance & Themes", "10 bubble styles, avatars & colors", isDark, onOpenChatAppearance, "menu_chat_appearance")
-        }
-        item {
-            PipMenuRowCard(Icons.Filled.Settings, "Settings", "Language, AI translate, notifications & about", isDark, onOpenSettings, "menu_settings")
-        }
-        item {
-            PipMenuRowCard(Icons.Filled.Person, "Edit Profile", "Update name, photo & bio", isDark, onOpenProfile, "menu_profile")
+            PipMenuRowCard(Icons.Filled.Settings, "Settings", "Themes, language, AI translate, privacy & about", isDark, onOpenSettings, "menu_settings")
         }
         item {
             PipMenuRowCard(

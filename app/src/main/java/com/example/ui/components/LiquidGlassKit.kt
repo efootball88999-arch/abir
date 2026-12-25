@@ -265,74 +265,79 @@ fun LiquidGlassBackdrop(
  * Reusable Liquid Glass container modifier with translucent milky fill,
  * specular double-rim border, and soft chromatic caustic shadow.
  */
+private val DarkGlassFillBrush = Brush.linearGradient(
+    colors = listOf(
+        Color.White.copy(alpha = 0.16f),
+        Color(0xFF262D42).copy(alpha = 0.52f),
+        Color(0xFF1A2033).copy(alpha = 0.62f)
+    ),
+    start = Offset(0f, 0f),
+    end = Offset(600f, 500f)
+)
+
+private val LightGlassFillBrush = Brush.linearGradient(
+    colors = listOf(
+        Color.White.copy(alpha = 0.68f),
+        Color.White.copy(alpha = 0.34f),
+        Color(0xFFF0ECF8).copy(alpha = 0.44f)
+    ),
+    start = Offset(0f, 0f),
+    end = Offset(600f, 500f)
+)
+
+private val IridescentGlassRimBrush = Brush.linearGradient(
+    colors = listOf(
+        Color.White.copy(alpha = 0.96f),
+        LiquidGlass.Peach.copy(alpha = 0.72f),
+        LiquidGlass.VioletSoft.copy(alpha = 0.72f),
+        LiquidGlass.AquaSoft.copy(alpha = 0.88f)
+    ),
+    start = Offset(0f, 0f),
+    end = Offset(600f, 400f)
+)
+
+private val DarkGlassRimBrush = Brush.linearGradient(
+    colors = listOf(
+        Color.White.copy(alpha = 0.42f),
+        Color.White.copy(alpha = 0.10f),
+        LiquidGlass.AquaSoft.copy(alpha = 0.22f)
+    ),
+    start = Offset(0f, 0f),
+    end = Offset(600f, 400f)
+)
+
+private val LightGlassRimBrush = Brush.linearGradient(
+    colors = listOf(
+        Color.White.copy(alpha = 0.96f),
+        Color.White.copy(alpha = 0.35f),
+        Color.White.copy(alpha = 0.78f)
+    ),
+    start = Offset(0f, 0f),
+    end = Offset(600f, 400f)
+)
+
 fun Modifier.liquidGlassSurface(
     shape: Shape = LiquidGlass.CardShape,
     isDark: Boolean,
     tintBrush: Brush? = null,
     borderWidth: Dp = 1.25.dp,
-    shadowElevation: Dp = 8.dp,
+    shadowElevation: Dp = 6.dp,
     causticColor: Color = if (isDark) LiquidGlass.Violet else Color(0xFF6B778F),
     iridescentBorder: Boolean = false
 ): Modifier {
-    val fillBrush = tintBrush ?: if (isDark) {
-        Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.16f),
-                Color(0xFF262D42).copy(alpha = 0.52f),
-                Color(0xFF1A2033).copy(alpha = 0.62f)
-            ),
-            start = Offset(0f, 0f),
-            end = Offset(600f, 500f)
-        )
-    } else {
-        Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.68f),
-                Color.White.copy(alpha = 0.34f),
-                Color(0xFFF0ECF8).copy(alpha = 0.44f)
-            ),
-            start = Offset(0f, 0f),
-            end = Offset(600f, 500f)
-        )
-    }
-
+    val fillBrush = tintBrush ?: if (isDark) DarkGlassFillBrush else LightGlassFillBrush
     val rimBrush = when {
-        iridescentBorder -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.96f),
-                LiquidGlass.Peach.copy(alpha = 0.72f),
-                LiquidGlass.VioletSoft.copy(alpha = 0.72f),
-                LiquidGlass.AquaSoft.copy(alpha = 0.88f)
-            ),
-            start = Offset(0f, 0f),
-            end = Offset(600f, 400f)
-        )
-        isDark -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.42f),
-                Color.White.copy(alpha = 0.10f),
-                LiquidGlass.AquaSoft.copy(alpha = 0.22f)
-            ),
-            start = Offset(0f, 0f),
-            end = Offset(600f, 400f)
-        )
-        else -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.96f),
-                Color.White.copy(alpha = 0.35f),
-                Color.White.copy(alpha = 0.78f)
-            ),
-            start = Offset(0f, 0f),
-            end = Offset(600f, 400f)
-        )
+        iridescentBorder -> IridescentGlassRimBrush
+        isDark -> DarkGlassRimBrush
+        else -> LightGlassRimBrush
     }
 
     return this
         .shadow(
             elevation = shadowElevation,
             shape = shape,
-            ambientColor = causticColor.copy(alpha = if (isDark) 0.28f else 0.22f),
-            spotColor = causticColor.copy(alpha = if (isDark) 0.32f else 0.26f)
+            ambientColor = causticColor.copy(alpha = if (isDark) 0.22f else 0.16f),
+            spotColor = causticColor.copy(alpha = if (isDark) 0.26f else 0.20f)
         )
         .clip(shape)
         .background(fillBrush, shape)

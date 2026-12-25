@@ -168,6 +168,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private object BartaRoutes {
     const val HOME = "home"
@@ -231,12 +232,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val hasDebugTokenExtra = BuildConfig.DEBUG &&
-            !intent?.getStringExtra("FIREBASE_APPCHECK_DEBUG_TOKEN").isNullOrBlank()
-        if (hasDebugTokenExtra) {
-            // Keep injected debug token registration synchronous before any Firebase AI access.
-            configureAppCheck(this, intent)
-        }
+        // Required per Firebase AI Logic contract: configure App Check with launch intent before UI/ViewModels.
+        configureAppCheck(this, intent)
         AppAppearanceStore.load(this)
         AppSettingsStore.load(this)
         if (intent?.hasExtra(PipNotificationHelper.EXTRA_OPEN_CALL_ID) == true) {
@@ -245,19 +242,17 @@ class MainActivity : ComponentActivity() {
         consumeNotificationIntent(intent)
         enableEdgeToEdge()
 
-        val initialLang = AppSettingsStore.peekLanguageSync(this)
+        val initialLang = AppSettingsStore.settings.value.language
         val appContext = applicationContext
-        val launchIntent = intent
         lifecycleScope.launch(Dispatchers.IO) {
-            if (!hasDebugTokenExtra) {
-                configureAppCheck(appContext, launchIntent)
-            }
             com.example.ai.ChatAiTranslator.init(appContext)
-            com.example.reactions.ReactionSoundEngine.init(appContext)
             ChatCustomizationStore.load(appContext)
             ChatAlertAnimationStore.load(appContext)
             ReactionSettingsStore.load(appContext)
             PrivacySecurityStore.load(appContext)
+            // Defer non-critical audio/notification warmup so first frame & chat list load instantly
+            delay(1200L)
+            com.example.reactions.ReactionSoundEngine.init(appContext)
             PipNotificationHelper.ensureChannels(appContext)
             PipNotificationHelper.cancelBackgroundNotification(appContext)
             PipChatMonitorService.stop(appContext)
@@ -276,10 +271,14 @@ class MainActivity : ComponentActivity() {
             val effectiveSecure = privacyConfig.screenshotProtectionEnabled || callRequiresSecure
 
             LaunchedEffect(effectiveSecure) {
-                if (effectiveSecure) {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                } else {
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                val currentlySecure =
+                    (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+                if (effectiveSecure != currentlySecure) {
+                    if (effectiveSecure) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    }
                 }
             }
 
@@ -348,7 +347,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        configureAppCheck(this, intent)
+        if (BuildConfig.DEBUG && !intent.getStringExtra("FIREBASE_APPCHECK_DEBUG_TOKEN").isNullOrBlank()) {
+            configureAppCheck(this, intent)
+        }
         if (intent.hasExtra(PipNotificationHelper.EXTRA_OPEN_CALL_ID)) {
             setCallWindowFlags(true)
         }
@@ -474,15 +475,19 @@ fun BartaAppNavigation(
     var previousUid by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        SavedAccountsStore.init(context)
+        withContext(Dispatchers.IO) {
+            SavedAccountsStore.init(context)
+        }
     }
 
     LaunchedEffect(user?.uid) {
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
         val nextUid = user?.uid
         if (previousUid != null && previousUid != nextUid) {
-            SecretSessionManager.lockAll(context)
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+            withContext(Dispatchers.IO) {
+                SecretSessionManager.lockAll(context)
+            }
             PipChatMonitorService.stop(context)
             ActiveCallService.stop(context)
             onUpdateActiveCallPipState(false, false)
@@ -493,7 +498,9 @@ fun BartaAppNavigation(
 
     if (user == null) {
         LaunchedEffect(Unit) {
-            SecretSessionManager.lockAll(context)
+            withContext(Dispatchers.IO) {
+                SecretSessionManager.lockAll(context)
+            }
             PipChatMonitorService.stop(context)
             ActiveCallService.stop(context)
             onUpdateActiveCallPipState(false, false)
@@ -595,6 +602,7 @@ private fun AuthenticatedBartaApp(
 
     LaunchedEffect(uid) {
         mainViewModel.ensureInitialized(user, selfTitle, selfWelcome)
+        delay(500L)
         ReactionSettingsStore.syncFromRemote(context, dbInstance, uid)
         PrivacySecurityStore.syncFromRemote(context, dbInstance, uid)
         accountRepository.upsertCurrentDeviceSession(context)
@@ -906,28 +914,27 @@ private fun AuthenticatedBartaApp(
             startDestination = BartaRoutes.HOME,
             enterTransition = {
                 slideInHorizontally(
-                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-                    initialOffsetX = { fullWidth -> fullWidth / 4 }
-                ) + fadeIn(animationSpec = tween(durationMillis = 260)) +
-                    scaleIn(initialScale = 0.96f, animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing))
+                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                    initialOffsetX = { fullWidth -> fullWidth / 5 }
+                ) + fadeIn(animationSpec = tween(durationMillis = 160))
             },
             exitTransition = {
                 slideOutHorizontally(
-                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
-                    targetOffsetX = { fullWidth -> -fullWidth / 6 }
-                ) + fadeOut(animationSpec = tween(durationMillis = 200))
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    targetOffsetX = { fullWidth -> -fullWidth / 8 }
+                ) + fadeOut(animationSpec = tween(durationMillis = 130))
             },
             popEnterTransition = {
                 slideInHorizontally(
-                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
-                    initialOffsetX = { fullWidth -> -fullWidth / 6 }
-                ) + fadeIn(animationSpec = tween(durationMillis = 240))
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    initialOffsetX = { fullWidth -> -fullWidth / 8 }
+                ) + fadeIn(animationSpec = tween(durationMillis = 140))
             },
             popExitTransition = {
                 slideOutHorizontally(
-                    animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-                    targetOffsetX = { fullWidth -> fullWidth / 4 }
-                ) + fadeOut(animationSpec = tween(durationMillis = 220))
+                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                    targetOffsetX = { fullWidth -> fullWidth / 5 }
+                ) + fadeOut(animationSpec = tween(durationMillis = 140))
             }
         ) {
             composable(BartaRoutes.HOME) {

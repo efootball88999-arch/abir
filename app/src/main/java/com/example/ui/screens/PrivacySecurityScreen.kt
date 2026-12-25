@@ -279,22 +279,6 @@ fun PrivacySecurityScreen(
                                 },
                                 testTag = "privacy_two_step_switch"
                             )
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                            SettingsActionRow(
-                                icon = Icons.Filled.Devices,
-                                title = "Devices & Active Sessions",
-                                subtitle = "Inspect logged-in devices and revoke access",
-                                onClick = onOpenDevices,
-                                testTag = "privacy_devices_row"
-                            )
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                            SettingsActionRow(
-                                icon = Icons.Filled.Block,
-                                title = "Blocked & Restricted Users",
-                                subtitle = "Manage blocked contacts and restrictions",
-                                onClick = onOpenBlockedUsers,
-                                testTag = "privacy_blocked_row"
-                            )
                         }
                     }
                 }

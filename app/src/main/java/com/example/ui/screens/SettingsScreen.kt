@@ -88,6 +88,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -150,7 +151,9 @@ import com.example.update.AppRelease
 import com.example.update.AppUpdateRepository
 import com.example.update.isUpdateAvailable
 import com.example.viewmodel.MainViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -191,8 +194,11 @@ fun SettingsScreen(
     var hasNotifPermission by remember {
         mutableStateOf(PipNotificationHelper.hasNotificationPermission(context))
     }
-    var cacheBytes by remember {
-        mutableLongStateOf(AppSettingsStore.computeCacheSizeBytes(context))
+    var cacheBytes by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        cacheBytes = withContext(Dispatchers.IO) {
+            AppSettingsStore.computeCacheSizeBytes(context)
+        }
     }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showResolutionDialog by remember { mutableStateOf(false) }
@@ -316,59 +322,9 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. Account & 2. Profile Settings
+            // Privacy, Security & Access
             item {
-                SettingsSectionHeader("1. Account & 2. Profile Settings")
-                SettingsGroupCard {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onOpenProfile)
-                            .padding(14.dp)
-                            .testTag("settings_open_profile_row"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        BartaAvatar(
-                            name = profile?.displayName.orEmpty().ifBlank { "PipVoice" },
-                            colorHex = profile?.avatarColorHex.orEmpty().ifBlank { "#4F46E5" },
-                            photoBase64 = profile?.photoBase64.orEmpty(),
-                            isOnline = settings.showOnlineStatus,
-                            size = 52.dp
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = profile?.displayName.orEmpty().ifBlank { stringResource(R.string.profile_title) },
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "@${profile?.handle.orEmpty()} • ${profile?.email.orEmpty().ifBlank { stringResource(R.string.settings_profile_subtitle) }}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    SettingsActionRow(
-                        icon = Icons.Filled.ManageAccounts,
-                        title = "Account Settings",
-                        subtitle = profile?.email?.ifBlank { "Manage Google account & profile identity" }
-                            ?: "Manage Google account & profile identity",
-                        onClick = onOpenProfile,
-                        testTag = "settings_account_row"
-                    )
-                }
-            }
-
-            // 3. Privacy & Security, 11. Blocked Contacts, 12. Devices & Active Sessions
-            item {
-                SettingsSectionHeader("3. Privacy, Security & Access")
+                SettingsSectionHeader("Privacy, Security & Access")
                 SettingsGroupCard {
                     SettingsActionRow(
                         icon = Icons.Filled.Security,
@@ -396,9 +352,9 @@ fun SettingsScreen(
                 }
             }
 
-            // 6. Reaction & Animation Settings
+            // Reaction & Animation Settings
             item {
-                SettingsSectionHeader("6. Reaction & Animation Settings")
+                SettingsSectionHeader("Reaction & Animation")
                 SettingsGroupCard {
                     val animSummary = buildString {
                         append(if (reactionSettings.animationsEnabled) "Animations ON" else "Animations OFF")
@@ -413,35 +369,12 @@ fun SettingsScreen(
                         onClick = onOpenReactionSettings,
                         testTag = "settings_reaction_animation_row"
                     )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    val chatAnimSummary = buildString {
-                        if (!chatAlertConfig.enabled) {
-                            append("Off")
-                        } else {
-                            append(chatAlertConfig.style.title)
-                            append(" • ")
-                            append(
-                                if (chatAlertConfig.mode == com.example.settings.ChatCardAnimationMode.UNTIL_SEEN) {
-                                    "Until seen"
-                                } else {
-                                    "${chatAlertConfig.durationSeconds}s"
-                                }
-                            )
-                        }
-                    }
-                    SettingsActionRow(
-                        icon = Icons.Filled.AutoAwesome,
-                        title = "Chat Card Message Animation",
-                        subtitle = chatAnimSummary,
-                        onClick = onOpenChatAlertAnimation,
-                        testTag = "settings_chat_alert_animation_row"
-                    )
                 }
             }
 
-            // 9. Appearance & Themes + 10. Language Settings
+            // Appearance & Themes + Language Settings
             item {
-                SettingsSectionHeader("9. Appearance & 10. Language")
+                SettingsSectionHeader("Appearance & Language")
                 SettingsGroupCard {
                     SettingsActionRow(
                         icon = Icons.Filled.Palette,
@@ -797,48 +730,9 @@ fun SettingsScreen(
                 }
             }
 
-            // 6. Privacy
+            // Chat Settings
             item {
-                SettingsSectionHeader(stringResource(R.string.settings_section_privacy))
-                SettingsGroupCard {
-                    SettingsSwitchRow(
-                        icon = Icons.Filled.Visibility,
-                        title = stringResource(R.string.settings_online_status),
-                        subtitle = stringResource(R.string.settings_online_status_desc),
-                        checked = settings.showOnlineStatus,
-                        onCheckedChange = { checked ->
-                            AppSettingsStore.update(context) { it.copy(showOnlineStatus = checked) }
-                        },
-                        testTag = "settings_online_switch"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    SettingsSwitchRow(
-                        icon = Icons.Filled.DoneAll,
-                        title = stringResource(R.string.settings_read_receipts),
-                        subtitle = stringResource(R.string.settings_read_receipts_desc),
-                        checked = settings.readReceiptsEnabled,
-                        onCheckedChange = { checked ->
-                            AppSettingsStore.update(context) { it.copy(readReceiptsEnabled = checked) }
-                        },
-                        testTag = "settings_read_receipts_switch"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    SettingsSwitchRow(
-                        icon = Icons.Filled.Person,
-                        title = stringResource(R.string.settings_typing_indicator),
-                        subtitle = stringResource(R.string.settings_typing_indicator_desc),
-                        checked = settings.typingIndicatorEnabled,
-                        onCheckedChange = { checked ->
-                            AppSettingsStore.update(context) { it.copy(typingIndicatorEnabled = checked) }
-                        },
-                        testTag = "settings_typing_switch"
-                    )
-                }
-            }
-
-            // 5. Chat Settings
-            item {
-                SettingsSectionHeader("5. Chat Settings")
+                SettingsSectionHeader("Chat Settings")
                 SettingsGroupCard {
                     SettingsSwitchRow(
                         icon = Icons.Filled.KeyboardReturn,
@@ -878,9 +772,9 @@ fun SettingsScreen(
                 }
             }
 
-            // 7. Media & Storage + 8. Data Usage
+            // Media & Storage + Data Usage
             item {
-                SettingsSectionHeader("7. Media & Storage • 8. Data Usage")
+                SettingsSectionHeader("Media, Storage & Data")
                 SettingsGroupCard {
                     val formattedSize = remember(cacheBytes) {
                         Formatter.formatShortFileSize(context, cacheBytes)
@@ -890,8 +784,12 @@ fun SettingsScreen(
                         title = stringResource(R.string.settings_clear_cache),
                         subtitle = stringResource(R.string.settings_cache_size, formattedSize),
                         onClick = {
-                            cacheBytes = AppSettingsStore.clearAppCache(context)
-                            scope.launch { snackbarHostState.showSnackbar(cacheClearedMsg) }
+                            scope.launch {
+                                cacheBytes = withContext(Dispatchers.IO) {
+                                    AppSettingsStore.clearAppCache(context)
+                                }
+                                snackbarHostState.showSnackbar(cacheClearedMsg)
+                            }
                         },
                         testTag = "settings_clear_cache_row"
                     )
@@ -972,9 +870,9 @@ fun SettingsScreen(
                 }
             }
 
-            // 13–18. Support, Legal, About, Backup & Account Deletion
+            // Support, Legal, About, Backup & Account Deletion
             item {
-                SettingsSectionHeader("13–18. Support, Legal & Backup")
+                SettingsSectionHeader("Support, Legal & Backup")
                 SettingsGroupCard {
                     SettingsActionRow(
                         icon = Icons.Filled.SupportAgent,
@@ -1022,26 +920,6 @@ fun SettingsScreen(
                         subtitle = "Export or restore settings, privacy & reaction rules",
                         onClick = { showBackupDialog = true },
                         testTag = "settings_backup_restore_row"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    SettingsActionRow(
-                        icon = Icons.Filled.SwitchAccount,
-                        title = "Switch / Add Account",
-                        subtitle = "Manage multiple accounts and switch anytime",
-                        onClick = onOpenAccountSwitcher,
-                        testTag = "settings_switch_account_row"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    SettingsActionRow(
-                        icon = Icons.AutoMirrored.Filled.Logout,
-                        title = stringResource(R.string.action_sign_out),
-                        subtitle = profile?.email,
-                        onClick = {
-                            PipChatMonitorService.stop(context)
-                            signOutUser(credentialManager, scope)
-                        },
-                        tint = MaterialTheme.colorScheme.error,
-                        testTag = "settings_sign_out_row"
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingsActionRow(

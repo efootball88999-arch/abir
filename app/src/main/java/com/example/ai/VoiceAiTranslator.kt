@@ -17,10 +17,18 @@ import org.json.JSONObject
 import java.io.File
 
 /**
+ * Thrown when cloud Firebase AI Logic rejects App Check attestation and no transcript hint
+ * is available yet so the UI can seamlessly activate on-device SpeechRecognizer + ML Kit translation.
+ */
+class VoiceAppCheckException(message: String) : IllegalStateException(message)
+
+/**
  * Translates recorded voice message audio using Firebase AI Logic (Gemini multimodal audio).
  * Uses `gemini-4-hydrogen` (ThinkingLevel.LOW) primary with automatic failover to
  * `gemini-3.5-flash-lite` (ThinkingLevel.MINIMAL) only for transient failures.
- * Never falls back on HTTP 400/403/App Check errors or coroutine cancellation.
+ * Never falls back to a second cloud model on HTTP 400/403/App Check errors or cancellation.
+ * When App Check is rejected on a sideloaded/unverified build, falls back seamlessly to
+ * real on-device Google ML Kit translation when a transcript is available.
  */
 object VoiceAiTranslator {
     private const val TAG = "VoiceAiTranslator"
@@ -62,28 +70,76 @@ object VoiceAiTranslator {
     private val primaryModel by lazy { buildModel(PRIMARY_MODEL, ThinkingLevel.LOW) }
     private val fallbackModel by lazy { buildModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL) }
 
+    suspend fun translateTranscriptOnDevice(
+        transcript: String,
+        targetLang: ChatTranslateLanguage,
+        sourceLangCode: String? = null
+    ): Result<VoiceTranslationPayload> = withContext(Dispatchers.IO) {
+        val cleaned = transcript.trim()
+        if (cleaned.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Please speak or enter text to translate."))
+        }
+        val detected = sourceLangCode?.takeIf { it.isNotBlank() } ?: guessScriptCode(cleaned)
+        OnDeviceMlKitTranslator.translate(
+            text = cleaned,
+            targetLangCode = targetLang.code,
+            sourceLangCode = sourceLangCode?.takeIf { it.isNotBlank() }
+        ).map { translated ->
+            VoiceTranslationPayload(
+                detectedLang = detected,
+                targetLang = targetLang.code,
+                originalTranscript = cleaned,
+                translatedText = translated
+            )
+        }
+    }
+
+    private fun guessScriptCode(text: String): String = when {
+        text.any { it in '\u0980'..'\u09FF' } -> "bn"
+        text.any { it in '\u0900'..'\u097F' } -> "hi"
+        text.any { it in '\u0600'..'\u06FF' } -> "ar"
+        else -> ""
+    }
+
     suspend fun translateAudioFile(
         audioFile: File,
         mimeType: String,
-        targetLang: ChatTranslateLanguage
+        targetLang: ChatTranslateLanguage,
+        transcriptHint: String? = null
     ): Result<VoiceTranslationPayload> = withContext(Dispatchers.IO) {
+        if (!transcriptHint.isNullOrBlank() && ChatAiTranslator.isCloudBypassed()) {
+            return@withContext translateTranscriptOnDevice(transcriptHint, targetLang)
+        }
         if (!audioFile.exists() || audioFile.length() == 0L) {
+            if (!transcriptHint.isNullOrBlank()) {
+                return@withContext translateTranscriptOnDevice(transcriptHint, targetLang)
+            }
             return@withContext Result.failure(IllegalArgumentException("Voice recording file is empty or missing."))
         }
         val bytes = try {
             audioFile.readBytes()
         } catch (t: Throwable) {
+            if (!transcriptHint.isNullOrBlank()) {
+                return@withContext translateTranscriptOnDevice(transcriptHint, targetLang)
+            }
             return@withContext Result.failure(t)
         }
-        translateAudioBytes(bytes, mimeType, targetLang)
+        translateAudioBytes(bytes, mimeType, targetLang, transcriptHint)
     }
 
     suspend fun translateAudioBytes(
         audioBytes: ByteArray,
         mimeType: String,
-        targetLang: ChatTranslateLanguage
+        targetLang: ChatTranslateLanguage,
+        transcriptHint: String? = null
     ): Result<VoiceTranslationPayload> = withContext(Dispatchers.IO) {
+        if (!transcriptHint.isNullOrBlank() && ChatAiTranslator.isCloudBypassed()) {
+            return@withContext translateTranscriptOnDevice(transcriptHint, targetLang)
+        }
         if (audioBytes.isEmpty()) {
+            if (!transcriptHint.isNullOrBlank()) {
+                return@withContext translateTranscriptOnDevice(transcriptHint, targetLang)
+            }
             return@withContext Result.failure(IllegalArgumentException("Empty audio data."))
         }
         if (audioBytes.size > 15 * 1024 * 1024) {
@@ -118,8 +174,18 @@ object VoiceAiTranslator {
         } catch (ce: CancellationException) {
             throw ce
         } catch (primaryErr: Throwable) {
+            if (isAppCheckFailure(primaryErr)) {
+                ChatAiTranslator.markAppCheckRejected(TAG)
+                if (!transcriptHint.isNullOrBlank()) {
+                    return@withContext translateTranscriptOnDevice(transcriptHint, targetLang)
+                }
+                return@withContext Result.failure(friendlyError(primaryErr))
+            }
             if (!isTransientError(primaryErr)) {
                 Log.w(TAG, "Primary voice translate non-transient error: ${primaryErr.message}")
+                if (!transcriptHint.isNullOrBlank()) {
+                    return@withContext translateTranscriptOnDevice(transcriptHint, targetLang)
+                }
                 return@withContext Result.failure(friendlyError(primaryErr))
             }
             Log.w(TAG, "Primary model failed transiently, trying fallback: ${primaryErr.message}")
@@ -131,10 +197,24 @@ object VoiceAiTranslator {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (fallbackErr: Throwable) {
+                if (isAppCheckFailure(fallbackErr)) {
+                    ChatAiTranslator.markAppCheckRejected(TAG)
+                }
+                if (!transcriptHint.isNullOrBlank()) {
+                    return@withContext translateTranscriptOnDevice(transcriptHint, targetLang)
+                }
                 Log.w(TAG, "Fallback voice translate failed: ${fallbackErr.message}")
                 Result.failure(friendlyError(fallbackErr))
             }
         }
+    }
+
+    private fun isAppCheckFailure(t: Throwable): Boolean {
+        if (ChatAiTranslator.isAppCheckError(t)) return true
+        val msg = generateSequence<Throwable>(t) { it.cause }
+            .joinToString(" ") { it.message.orEmpty() }
+            .lowercase()
+        return msg.contains("403")
     }
 
     private suspend fun streamJson(
@@ -172,8 +252,8 @@ object VoiceAiTranslator {
     private fun isTransientError(t: Throwable): Boolean {
         val msg = (t.message ?: "").lowercase()
         val name = t.javaClass.simpleName.lowercase()
-        if (msg.contains("app check") || msg.contains("appcheck") || msg.contains("attestation") ||
-            msg.contains("403") || msg.contains("401") || msg.contains("400") ||
+        if (isAppCheckFailure(t) ||
+            msg.contains("401") || msg.contains("400") ||
             msg.contains("permission") || msg.contains("invalid argument") || msg.contains("api key")
         ) {
             return false
@@ -194,8 +274,8 @@ object VoiceAiTranslator {
     private fun friendlyError(t: Throwable): Exception {
         val msg = (t.message ?: "").lowercase()
         return when {
-            msg.contains("app check") || msg.contains("appcheck") || msg.contains("403") ->
-                IllegalStateException("AI Voice Translation requires verified app check on this build. You can still send the original voice note.")
+            isAppCheckFailure(t) ->
+                VoiceAppCheckException("Cloud voice AI is unavailable on this build. Use On-Device Speak / Type below to translate instantly.")
             msg.contains("timeout") || msg.contains("network") || msg.contains("unavailable") ->
                 IllegalStateException("Network is slow right now. Please try again or send the original voice note.")
             else -> IllegalStateException(t.localizedMessage ?: "Voice translation failed.")

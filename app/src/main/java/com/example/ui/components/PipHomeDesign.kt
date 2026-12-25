@@ -379,22 +379,6 @@ fun PipFloatingChatCard(
         0f
     }
 
-    val onlinePulse = if (isOnline && chatKind != com.example.model.ChatKind.SELF && chatKind != com.example.model.ChatKind.GROUP) {
-        val transition = rememberInfiniteTransition(label = "online_dot_pulse")
-        val p by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "online_pulse_val"
-        )
-        p
-    } else {
-        0f
-    }
-
     val wave = ((sin(phase * 2.0 * PI) + 1.0) * 0.5).toFloat()
     val animScale = if (shouldAnimate && alertConfig.style == ChatCardAnimationStyle.SOFT_BOUNCE) {
         1f + 0.026f * wave
@@ -547,28 +531,21 @@ fun PipFloatingChatCard(
                     )
                 }
                 if (isOnline && chatKind != com.example.model.ChatKind.SELF && chatKind != com.example.model.ChatKind.GROUP) {
-                    // Subtle live pulsing emerald aura ring
+                    // Subtle static emerald halo ring (no per-row 60fps infinite animation)
                     Box(
                         modifier = Modifier
-                            .size(18.dp)
+                            .size(20.dp)
                             .align(Alignment.BottomEnd)
-                            .offset(x = 1.dp, y = 1.dp)
-                            .graphicsLayer {
-                                val s = 1f + onlinePulse * 0.75f
-                                scaleX = s
-                                scaleY = s
-                                alpha = (1f - onlinePulse) * 0.55f
-                            }
+                            .offset(x = 1.5.dp, y = 1.5.dp)
                             .clip(CircleShape)
-                            .background(PipOnlineDot)
+                            .background(PipOnlineDot.copy(alpha = 0.22f))
                     )
-                    // Crisp high-contrast green active indicator with solid halo ring
+                    // Crisp high-contrast green active indicator with solid border ring
                     Box(
                         modifier = Modifier
-                            .size(17.dp)
+                            .size(16.dp)
                             .align(Alignment.BottomEnd)
                             .offset(x = 0.5.dp, y = 0.5.dp)
-                            .shadow(4.dp, CircleShape, spotColor = PipOnlineDot.copy(alpha = 0.8f))
                             .clip(CircleShape)
                             .background(if (isDark) Color(0xFF141826) else Color.White)
                             .padding(2.5.dp)

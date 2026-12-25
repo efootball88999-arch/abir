@@ -100,6 +100,69 @@ object PhonePasswordAuthHelper {
         }
     }
 
+    suspend fun createAccountWithIdentifier(
+        countryCode: String,
+        fullName: String,
+        identifier: String,
+        password: String
+    ): Result<Unit> {
+        val trimmedName = fullName.trim().take(60)
+        val trimmedId = identifier.trim()
+        val isEmail = trimmedId.contains("@")
+        if (isEmail && !android.util.Patterns.EMAIL_ADDRESS.matcher(trimmedId).matches()) {
+            return Result.failure(IllegalArgumentException("Please enter a valid email address."))
+        }
+        val cleanDigits = if (isEmail) "" else trimmedId.filter { it.isDigit() }
+        if (!isEmail && cleanDigits.length < 7) {
+            return Result.failure(IllegalArgumentException("Please enter a valid email address or mobile number."))
+        }
+        val parts = trimmedName.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val handleBase = trimmedName
+            .lowercase()
+            .replace(Regex("[^a-z0-9]"), "_")
+            .replace(Regex("_+"), "_")
+            .trim('_')
+            .take(18)
+            .let { if (it.length >= 3) it else "user_${(100..999).random()}" }
+
+        val draft = PendingAccountRegistration(
+            firstName = parts.firstOrNull().orEmpty(),
+            lastName = parts.drop(1).joinToString(" "),
+            fullName = trimmedName,
+            requestedHandle = handleBase,
+            countryCode = countryCode,
+            phoneNumber = cleanDigits,
+            emailHint = if (isEmail) trimmedId.lowercase() else "",
+            dateOfBirth = "",
+            gender = "",
+            about = "",
+            photoBase64 = null,
+            acceptedTerms = true
+        )
+
+        val authEmail = resolveAuthEmail(countryCode, trimmedId)
+        return try {
+            PendingRegistrationStore.save(draft)
+            val result = Firebase.auth.createUserWithEmailAndPassword(authEmail, password).await()
+            val createdUser = result.user
+            if (createdUser != null && trimmedName.isNotBlank()) {
+                runCatching {
+                    val req = UserProfileChangeRequest.Builder()
+                        .setDisplayName(trimmedName)
+                        .build()
+                    createdUser.updateProfile(req).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            PendingRegistrationStore.clear()
+            throw e
+        } catch (e: Exception) {
+            PendingRegistrationStore.clear()
+            Result.failure(IllegalStateException(mapAuthError(e)))
+        }
+    }
+
     suspend fun sendPasswordReset(email: String): Result<Unit> {
         val clean = email.trim().lowercase()
         if (!android.util.Patterns.EMAIL_ADDRESS.matcher(clean).matches()) {
@@ -117,7 +180,7 @@ object PhonePasswordAuthHelper {
 
     private fun mapAuthError(e: Exception): String = when (e) {
         is FirebaseAuthUserCollisionException ->
-            "An account with this mobile number already exists. Please sign in instead."
+            "An account with this email or mobile number already exists. Please sign in instead."
         is FirebaseAuthWeakPasswordException ->
             "Password is too weak. Please use at least 6 characters."
         is FirebaseAuthInvalidUserException ->
