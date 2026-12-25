@@ -675,6 +675,7 @@ class ChatViewModel(
     }
 
     suspend fun translateVoiceNoteForReview(
+        context: Context,
         voiceMedia: PreparedMedia,
         targetLang: ChatTranslateLanguage
     ): Result<com.example.ai.VoiceTranslationPayload> {
@@ -682,7 +683,8 @@ class ChatViewModel(
         return com.example.ai.VoiceAiTranslator.translateAudioFile(
             audioFile = file,
             mimeType = voiceMedia.mimeType,
-            targetLang = targetLang
+            targetLang = targetLang,
+            context = context.applicationContext
         )
     }
 
@@ -691,11 +693,12 @@ class ChatViewModel(
         message: ChatMessage,
         targetLang: ChatTranslateLanguage
     ): Result<com.example.ai.VoiceTranslationPayload> {
+        val appCtx = context.applicationContext
         val existingPayload = com.example.ai.VoiceTranslationPayload.decode(message.text)
         val transcriptHint = existingPayload?.originalTranscript?.ifBlank { existingPayload.translatedText }
             ?.takeIf { it.isNotBlank() }
         val file = com.example.media.VoiceNoteRecorder.getPlayableVoiceFile(
-            context = context.applicationContext,
+            context = appCtx,
             messageId = message.id,
             mediaBase64 = message.mediaBase64,
             mimeType = message.mediaMimeType,
@@ -711,7 +714,8 @@ class ChatViewModel(
             audioFile = file,
             mimeType = message.mediaMimeType,
             targetLang = targetLang,
-            transcriptHint = transcriptHint
+            transcriptHint = transcriptHint,
+            context = appCtx
         )
     }
 

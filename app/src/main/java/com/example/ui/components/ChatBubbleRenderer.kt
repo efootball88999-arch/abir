@@ -36,6 +36,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.settings.AvatarVerticalPosition
 import com.example.settings.ChatAppearanceConfig
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.res.painterResource
+import coil.compose.AsyncImage
 import com.example.settings.ChatWallpaperTheme
 import com.example.settings.MessageBubbleStyle
 import com.example.settings.MessageFontFamily
@@ -313,13 +317,38 @@ fun ChatLivePreviewCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         modifier = modifier.fillMaxWidth()
     ) {
-        Column(
+        val scenicRes = wpTheme.imageRes
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(bgBrush)
-                .padding(horizontal = 12.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(config.messageSpacingDp.coerceIn(2f, 16f).dp)
         ) {
+            if (scenicRes != null) {
+                val previewPainter = if (LocalInspectionMode.current) painterResource(scenicRes) else null
+                AsyncImage(
+                    model = scenicRes,
+                    contentDescription = wpTheme.label,
+                    placeholder = previewPainter,
+                    error = previewPainter,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Color.Black.copy(
+                                alpha = if (colors.isDark) wpTheme.scrimAlphaDark else wpTheme.scrimAlphaLight
+                            )
+                        )
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(config.messageSpacingDp.coerceIn(2f, 16f).dp)
+            ) {
             // Incoming sample message
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -460,6 +489,7 @@ fun ChatLivePreviewCard(
                     )
                 }
             }
+        }
         }
     }
 }

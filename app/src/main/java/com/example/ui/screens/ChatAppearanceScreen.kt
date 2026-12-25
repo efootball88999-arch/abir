@@ -71,13 +71,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.settings.AvatarVerticalPosition
 import com.example.settings.BubbleGradientPreset
 import com.example.settings.ChatAppearanceConfig
@@ -631,11 +635,106 @@ fun ChatAppearanceScreen(
                     }
                 }
 
-                // 6. Background Wallpaper Theme
+                // 6. Background Wallpaper Theme (Scenic Nature + Gradients)
                 item {
                     AppearanceCard(icon = Icons.Filled.Wallpaper, title = "Chat Background Wallpaper") {
+                        Text(
+                            text = "Scenic Nature",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(ChatWallpaperTheme.entries, key = { it.id }) { theme ->
+                            items(ChatWallpaperTheme.scenicEntries, key = { it.id }) { theme ->
+                                val isSelected = draft.globalWallpaperThemeId == theme.id
+                                val imgRes = theme.imageRes
+                                Surface(
+                                    onClick = {
+                                        draft = draft.copy(globalWallpaperThemeId = theme.id)
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(
+                                        width = if (isSelected) 2.5.dp else 1.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .size(width = 88.dp, height = 132.dp)
+                                        .testTag("appearance_wp_${theme.id}")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(Brush.verticalGradient(theme.colors))
+                                    ) {
+                                        if (imgRes != null) {
+                                            val previewPainter = if (LocalInspectionMode.current) {
+                                                painterResource(imgRes)
+                                            } else {
+                                                null
+                                            }
+                                            AsyncImage(
+                                                model = imgRes,
+                                                contentDescription = theme.label,
+                                                placeholder = previewPainter,
+                                                error = previewPainter,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(6.dp)
+                                        ) {
+                                            if (isSelected) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .size(22.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primary),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Check,
+                                                        contentDescription = null,
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                color = Color.Black.copy(alpha = 0.56f),
+                                                shape = RoundedCornerShape(6.dp),
+                                                modifier = Modifier.align(Alignment.BottomCenter)
+                                            ) {
+                                                Text(
+                                                    text = theme.label,
+                                                    color = Color.White,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "Gradients & Sky",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(ChatWallpaperTheme.gradientEntries, key = { it.id }) { theme ->
                                 val isSelected = if (theme == ChatWallpaperTheme.DEFAULT) {
                                     draft.globalWallpaperThemeId.isBlank() || draft.globalWallpaperThemeId == theme.id
                                 } else {
@@ -652,7 +751,9 @@ fun ChatAppearanceScreen(
                                         width = if (isSelected) 2.5.dp else 1.dp,
                                         color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                                     ),
-                                    modifier = Modifier.size(width = 72.dp, height = 92.dp)
+                                    modifier = Modifier
+                                        .size(width = 76.dp, height = 96.dp)
+                                        .testTag("appearance_wp_${theme.id}")
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -679,7 +780,7 @@ fun ChatAppearanceScreen(
                                             }
                                         }
                                         Surface(
-                                            color = Color.Black.copy(alpha = 0.45f),
+                                            color = Color.Black.copy(alpha = 0.48f),
                                             shape = RoundedCornerShape(6.dp)
                                         ) {
                                             Text(
@@ -687,6 +788,7 @@ fun ChatAppearanceScreen(
                                                 color = Color.White,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                                             )
                                         }

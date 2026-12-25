@@ -1011,6 +1011,52 @@ private fun AuthenticatedBartaApp(
                             }
                         }
                     },
+                    onBlockPeer = { targetUid, displayName, handle, avatarColorHex ->
+                        chatScope.launch {
+                            accountRepository.blockOrRestrictUser(
+                                targetUid = targetUid,
+                                displayName = displayName,
+                                handle = handle,
+                                avatarColorHex = avatarColorHex,
+                                restrictedOnly = false
+                            )
+                        }
+                    },
+                    onReportPeer = { targetUid, targetChatId, reason, details, alsoBlock ->
+                        val res = accountRepository.submitReport(
+                            targetUid = targetUid,
+                            chatId = targetChatId,
+                            reason = reason,
+                            details = details
+                        )
+                        if (res.isSuccess && alsoBlock && targetUid.isNotBlank()) {
+                            val h = peerHandlesByUid[targetUid]
+                            accountRepository.blockOrRestrictUser(
+                                targetUid = targetUid,
+                                displayName = h?.displayName ?: chatMatch?.displayTitle(uid, "Chat") ?: "User",
+                                handle = h?.handle.orEmpty(),
+                                avatarColorHex = h?.avatarColorHex ?: "#4F46E5",
+                                restrictedOnly = false
+                            )
+                        }
+                        res
+                    },
+                    onClearChat = { targetChat ->
+                        accountRepository.clearChatForMe(targetChat)
+                    },
+                    onCreateGroup = { title, selectedContacts ->
+                        val profile = currentProfile ?: com.example.model.UserProfile(
+                            userId = uid,
+                            displayName = user.displayName.orEmpty().ifBlank { "You" }
+                        )
+                        val res = BartaRepository(dbInstance).createGroupChat(profile, title, selectedContacts)
+                        res.onSuccess { newGroupId ->
+                            navController.navigate(BartaRoutes.chatRoute(newGroupId)) {
+                                launchSingleTop = true
+                            }
+                        }
+                        res
+                    },
                     onBack = { navController.popBackStack() },
                     onOpenCall = openCall,
                     onOpenSecretChat = { secretChatId ->

@@ -5,7 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
+import androidx.annotation.DrawableRes
 import androidx.compose.ui.graphics.Color
+import com.example.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -15,16 +17,95 @@ import java.io.FileOutputStream
 enum class ChatWallpaperTheme(
     val id: String,
     val label: String,
-    val colors: List<Color>
+    val colors: List<Color>,
+    @DrawableRes val imageRes: Int? = null,
+    val scrimAlphaLight: Float = 0.14f,
+    val scrimAlphaDark: Float = 0.34f,
+    val isScenic: Boolean = false
 ) {
+    // --- Default ---
     DEFAULT(
         id = "default",
         label = "Default",
         colors = listOf(Color(0xFFE7EFF7), Color(0xFFDCE8F4))
     ),
+
+    // --- Scenic Nature Photo Themes ---
+    ALPINE_PEAKS(
+        id = "alpine_peaks",
+        label = "Alpine Peaks",
+        colors = listOf(Color(0xFF4B6B82), Color(0xFF1F4E5F)),
+        imageRes = R.drawable.img_theme_alpine_peaks,
+        scrimAlphaLight = 0.12f,
+        scrimAlphaDark = 0.36f,
+        isScenic = true
+    ),
+    TROPICAL_OCEAN(
+        id = "tropical_ocean",
+        label = "Ocean Shore",
+        colors = listOf(Color(0xFF0E7490), Color(0xFF1E3A5F)),
+        imageRes = R.drawable.img_theme_tropical_ocean,
+        scrimAlphaLight = 0.12f,
+        scrimAlphaDark = 0.34f,
+        isScenic = true
+    ),
+    MISTY_FOREST(
+        id = "misty_forest",
+        label = "Misty Forest",
+        colors = listOf(Color(0xFF2D4A36), Color(0xFF132A1B)),
+        imageRes = R.drawable.img_theme_misty_forest,
+        scrimAlphaLight = 0.14f,
+        scrimAlphaDark = 0.38f,
+        isScenic = true
+    ),
+    DESERT_SUNSET(
+        id = "desert_sunset",
+        label = "Desert Dusk",
+        colors = listOf(Color(0xFF6B4C7A), Color(0xFFC97B4B)),
+        imageRes = R.drawable.img_theme_desert_sunset,
+        scrimAlphaLight = 0.12f,
+        scrimAlphaDark = 0.34f,
+        isScenic = true
+    ),
+    AURORA_FJORD(
+        id = "aurora_fjord",
+        label = "Aurora Fjord",
+        colors = listOf(Color(0xFF0B2535), Color(0xFF134E4A)),
+        imageRes = R.drawable.img_theme_aurora_fjord,
+        scrimAlphaLight = 0.10f,
+        scrimAlphaDark = 0.28f,
+        isScenic = true
+    ),
+
+    // --- Nature-Inspired Gradient Themes ---
+    SAKURA_BLOOM(
+        id = "sakura_bloom",
+        label = "Sakura",
+        colors = listOf(Color(0xFFFCE7F3), Color(0xFFFBCFE8), Color(0xFFDDD6FE))
+    ),
+    EMERALD_LAGOON(
+        id = "emerald_lagoon",
+        label = "Lagoon",
+        colors = listOf(Color(0xFF064E3B), Color(0xFF0D9488), Color(0xFF0284C7))
+    ),
+    GOLDEN_MEADOW(
+        id = "golden_meadow",
+        label = "Meadow",
+        colors = listOf(Color(0xFF713F12), Color(0xFFCA8A04), Color(0xFF65A30D))
+    ),
+    STARRY_NIGHT(
+        id = "starry_night",
+        label = "Starry Sky",
+        colors = listOf(Color(0xFF090D24), Color(0xFF1E1B4B), Color(0xFF312E81))
+    ),
+    CORAL_REEF(
+        id = "coral_reef",
+        label = "Coral Sea",
+        colors = listOf(Color(0xFF164E63), Color(0xFF0E7490), Color(0xFFFB7185))
+    ),
     OCEAN(
         id = "ocean",
-        label = "Ocean",
+        label = "Deep Sea",
         colors = listOf(Color(0xFF0F2027), Color(0xFF203A43), Color(0xFF2C5364))
     ),
     AURORA(
@@ -54,6 +135,12 @@ enum class ChatWallpaperTheme(
     );
 
     companion object {
+        val scenicEntries: List<ChatWallpaperTheme>
+            get() = entries.filter { it.isScenic }
+
+        val gradientEntries: List<ChatWallpaperTheme>
+            get() = entries.filter { !it.isScenic }
+
         fun fromId(id: String?): ChatWallpaperTheme =
             entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: DEFAULT
     }

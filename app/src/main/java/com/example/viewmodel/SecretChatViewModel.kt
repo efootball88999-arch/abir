@@ -273,13 +273,15 @@ class SecretChatViewModel(
 
     suspend fun translateVoiceNoteForReview(
         voiceMedia: PreparedMedia,
-        targetLang: com.example.settings.ChatTranslateLanguage
+        targetLang: com.example.settings.ChatTranslateLanguage,
+        context: Context? = null
     ): Result<com.example.ai.VoiceTranslationPayload> {
         val file = File(voiceMedia.localFilePath)
         return com.example.ai.VoiceAiTranslator.translateAudioFile(
             audioFile = file,
             mimeType = voiceMedia.mimeType,
-            targetLang = targetLang
+            targetLang = targetLang,
+            context = context?.applicationContext
         )
     }
 

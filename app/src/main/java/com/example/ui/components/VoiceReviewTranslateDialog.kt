@@ -391,7 +391,7 @@ fun VoiceReviewTranslateDialog(
                             color = MaterialTheme.colorScheme.onPrimary
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Translating voice with AI...")
+                        Text("Transcribing & translating...")
                     } else {
                         Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -444,7 +444,7 @@ fun VoiceReviewTranslateDialog(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "On-Device Translate (No App Check needed)",
+                                text = "Manual Speak / Type Translate",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary

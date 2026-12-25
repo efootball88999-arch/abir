@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -39,6 +40,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowRight
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.Forward
@@ -117,6 +119,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -126,7 +129,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.ai.ChatAiTranslator
 import com.example.secretsubgroup.GroupCodeChangeResult
@@ -148,13 +156,20 @@ import com.example.model.UiState
 import com.example.model.UserHandle
 import com.example.model.formatLastActiveLabel
 import com.example.reactions.ReactionSoundEngine
+import com.example.model.Contact
+import com.example.notifications.PipNotificationHelper
 import com.example.settings.AppSettingsStore
 import com.example.settings.ChatAppearanceConfig
 import com.example.settings.ChatCustomizationStore
+import com.example.settings.ChatListsStore
 import com.example.settings.ChatTranslateLanguage
 import com.example.settings.ChatWallpaperStore
 import com.example.settings.ChatWallpaperTheme
 import com.example.settings.ReactionSettingsStore
+import com.example.ui.components.AddToListDialog
+import com.example.ui.components.CreateGroupBottomSheet
+import com.example.ui.components.DisappearingMessagesDialog
+import com.example.ui.components.ReportChatDialog
 import com.example.ui.components.BartaAvatar
 import com.example.ui.components.BlinkingEyeSeenIcon
 import com.example.ui.components.CreatePollDialog
@@ -207,8 +222,13 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import com.example.ui.theme.LocalBartaColors
 import com.example.viewmodel.ChatViewModel
 import com.example.viewmodel.SecretUiPrompt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -225,6 +245,14 @@ fun ChatRoomScreen(
     myPhotoBase64: String = "",
     isPeerBlocked: Boolean = false,
     onUnblockPeer: () -> Unit = {},
+    onBlockPeer: (targetUid: String, displayName: String, handle: String, avatarColorHex: String) -> Unit = { _, _, _, _ -> },
+    onReportPeer: suspend (targetUid: String, chatId: String, reason: String, details: String, alsoBlock: Boolean) -> Result<Unit> = { _, _, _, _, _ ->
+        Result.failure(IllegalStateException("Reporting unavailable"))
+    },
+    onClearChat: suspend (Chat) -> Result<Unit> = { Result.failure(IllegalStateException("Clear chat unavailable")) },
+    onCreateGroup: suspend (title: String, selectedContacts: List<Contact>) -> Result<String> = { _, _ ->
+        Result.failure(IllegalStateException("Group creation unavailable"))
+    },
     onBack: () -> Unit,
     onOpenCall: (String) -> Unit,
     onOpenSecretChat: (String) -> Unit = {},
@@ -266,7 +294,21 @@ fun ChatRoomScreen(
     var showAttachSheet by remember { mutableStateOf(false) }
     var showCreatePollDialog by remember { mutableStateOf(false) }
     var showChatMoreMenu by remember { mutableStateOf(false) }
+    var showChatSubMoreMenu by remember { mutableStateOf(false) }
+    var showDisappearingDialog by remember { mutableStateOf(false) }
+    var showCreateGroupSheet by remember { mutableStateOf(false) }
+    var isCreatingGroup by remember { mutableStateOf(false) }
+    var showReportDialog by remember { mutableStateOf(false) }
+    var showBlockConfirmDialog by remember { mutableStateOf(false) }
+    var showClearChatDialog by remember { mutableStateOf(false) }
+    var showAddToListDialog by remember { mutableStateOf(false) }
     var showWallpaperSheet by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            ChatListsStore.ensureLoaded(context)
+        }
+    }
+    val chatLists by ChatListsStore.lists.collectAsStateWithLifecycle()
     var wallpaperScopeForBoth by remember { mutableStateOf(false) }
     var pendingWallpaperPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var localWallpaperRevision by remember { mutableLongStateOf(0L) }
@@ -764,7 +806,10 @@ fun ChatRoomScreen(
                         }
                         Box {
                             IconButton(
-                                onClick = { showChatMoreMenu = true },
+                                onClick = {
+                                    showChatSubMoreMenu = false
+                                    showChatMoreMenu = true
+                                },
                                 modifier = Modifier.testTag("chat_more_menu_button")
                             ) {
                                 Icon(
@@ -772,75 +817,336 @@ fun ChatRoomScreen(
                                     contentDescription = stringResource(R.string.action_more_options)
                                 )
                             }
+                            // Primary 3-dot menu (exact order: New group, View contact, Search,
+                            // Media, links and docs, Mute notifications, Disappearing messages,
+                            // Chat theme, More ▸)
                             DropdownMenu(
                                 expanded = showChatMoreMenu,
                                 onDismissRequest = { showChatMoreMenu = false },
-                                shape = com.example.ui.theme.AppPopupShape.Menu
+                                shape = com.example.ui.theme.AppPopupShape.Menu,
+                                modifier = Modifier
+                                    .widthIn(min = 216.dp)
+                                    .testTag("chat_more_dropdown")
                             ) {
+                                val isMuted = activeChat?.isMutedBy(currentUserId) == true
                                 DropdownMenuItem(
-                                    text = { Text("Profile & Chat Info") },
-                                    leadingIcon = { Icon(Icons.Filled.EmojiEmotions, contentDescription = null) },
+                                    text = {
+                                        Text(
+                                            text = "New group",
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                    },
+                                    onClick = {
+                                        showChatMoreMenu = false
+                                        showCreateGroupSheet = true
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_menu_new_group")
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "View contact",
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                    },
                                     onClick = {
                                         showChatMoreMenu = false
                                         onOpenProfileInfo()
-                                    }
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_menu_view_contact")
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Media & Files Gallery") },
-                                    leadingIcon = { Icon(Icons.Filled.PhotoLibrary, contentDescription = null) },
-                                    onClick = {
-                                        showChatMoreMenu = false
-                                        onOpenMediaGallery()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.action_search)) },
-                                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                                    text = {
+                                        Text(
+                                            text = "Search",
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                    },
                                     onClick = {
                                         showChatMoreMenu = false
                                         isSearchOpen = !isSearchOpen
                                         if (!isSearchOpen) messageSearchQuery = ""
-                                    }
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_menu_search")
                                 )
                                 DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.wallpaper_menu_title)) },
-                                    leadingIcon = { Icon(Icons.Filled.Wallpaper, contentDescription = null) },
+                                    text = {
+                                        Text(
+                                            text = "Media, links and docs",
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                    },
                                     onClick = {
                                         showChatMoreMenu = false
-                                        showWallpaperSheet = true
-                                    }
+                                        onOpenMediaGallery()
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_menu_media_links_docs")
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Customize Chat Style") },
-                                    leadingIcon = { Icon(Icons.Filled.Palette, contentDescription = null) },
+                                    text = {
+                                        Text(
+                                            text = if (isMuted) "Unmute notifications" else "Mute notifications",
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                    },
+                                    onClick = {
+                                        showChatMoreMenu = false
+                                        val target = activeChat ?: return@DropdownMenuItem
+                                        viewModel.toggleMuteChat(target)
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                if (isMuted) "Notifications unmuted" else "Notifications muted"
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_menu_mute_notifications")
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Disappearing messages",
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                    },
+                                    onClick = {
+                                        showChatMoreMenu = false
+                                        showDisappearingDialog = true
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_menu_disappearing_messages")
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Chat theme",
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                    },
                                     onClick = {
                                         showChatMoreMenu = false
                                         onOpenCustomizeChat()
-                                    }
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_menu_chat_theme")
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("${stringResource(R.string.disappearing_menu_title)}: ${stringResource(R.string.disappearing_off)}") },
-                                    leadingIcon = { Icon(Icons.Filled.Timer, contentDescription = null) },
+                                    text = {
+                                        Text(
+                                            text = "More",
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowRight,
+                                            contentDescription = "Open more options"
+                                        )
+                                    },
                                     onClick = {
                                         showChatMoreMenu = false
-                                        viewModel.updateDisappearingHours(0)
-                                    }
+                                        showChatSubMoreMenu = true
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_menu_more")
+                                )
+                            }
+
+                            // "More ▸" submenu (exact order: Report, Block, Clear chat,
+                            // Export chat, Add shortcut, Add to list)
+                            DropdownMenu(
+                                expanded = showChatSubMoreMenu,
+                                onDismissRequest = { showChatSubMoreMenu = false },
+                                shape = com.example.ui.theme.AppPopupShape.Menu,
+                                modifier = Modifier
+                                    .widthIn(min = 196.dp)
+                                    .testTag("chat_more_submenu_dropdown")
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Report",
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                    },
+                                    onClick = {
+                                        showChatSubMoreMenu = false
+                                        showReportDialog = true
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_submenu_report")
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("${stringResource(R.string.disappearing_menu_title)}: ${stringResource(R.string.disappearing_24h)}") },
-                                    leadingIcon = { Icon(Icons.Filled.Timer, contentDescription = null) },
+                                    text = {
+                                        Text(
+                                            text = if (isPeerBlocked) "Unblock" else "Block",
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                    },
                                     onClick = {
-                                        showChatMoreMenu = false
-                                        viewModel.updateDisappearingHours(24)
-                                    }
+                                        showChatSubMoreMenu = false
+                                        val peerId = activeChat?.peerUidFor(currentUserId).orEmpty()
+                                        if (activeChat?.kind() == ChatKind.DIRECT && peerId.isNotBlank()) {
+                                            if (isPeerBlocked) {
+                                                onUnblockPeer()
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("$chatTitle unblocked")
+                                                }
+                                            } else {
+                                                showBlockConfirmDialog = true
+                                            }
+                                        } else {
+                                            onOpenProfileInfo()
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_submenu_block")
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("${stringResource(R.string.disappearing_menu_title)}: ${stringResource(R.string.disappearing_7d)}") },
-                                    leadingIcon = { Icon(Icons.Filled.Timer, contentDescription = null) },
+                                    text = {
+                                        Text(
+                                            text = "Clear chat",
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                    },
                                     onClick = {
-                                        showChatMoreMenu = false
-                                        viewModel.updateDisappearingHours(168)
-                                    }
+                                        showChatSubMoreMenu = false
+                                        showClearChatDialog = true
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_submenu_clear_chat")
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Export chat",
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                    },
+                                    onClick = {
+                                        showChatSubMoreMenu = false
+                                        val msgsToExport = visibleMessages
+                                        val titleCopy = chatTitle
+                                        scope.launch {
+                                            val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+                                            val transcript = buildString {
+                                                appendLine("PipVoice Chat Export: $titleCopy")
+                                                appendLine("Messages: ${msgsToExport.size}")
+                                                appendLine("------------------------------")
+                                                msgsToExport.forEach { m ->
+                                                    val time = m.createdAt?.toDate()?.let { fmt.format(it) }.orEmpty()
+                                                    appendLine("[$time] ${m.senderName}: ${readableGroupPreview(m.text)}")
+                                                }
+                                            }
+                                            val shareUri = withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    val dir = File(context.cacheDir, "shared_downloads")
+                                                    if (!dir.exists()) dir.mkdirs()
+                                                    val safeName = titleCopy.replace(Regex("[^a-zA-Z0-9_-]+"), "_")
+                                                        .trim('_').ifBlank { "chat" }.take(32)
+                                                    val file = File(dir, "PipVoice_${safeName}.txt")
+                                                    file.writeText(transcript, Charsets.UTF_8)
+                                                    FileProvider.getUriForFile(
+                                                        context,
+                                                        "${context.packageName}.fileprovider",
+                                                        file
+                                                    )
+                                                }.getOrNull()
+                                            }
+                                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                                if (shareUri != null) {
+                                                    type = "text/plain"
+                                                    putExtra(Intent.EXTRA_STREAM, shareUri)
+                                                    putExtra(Intent.EXTRA_SUBJECT, "Chat Export - $titleCopy")
+                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                } else {
+                                                    type = "text/plain"
+                                                    putExtra(Intent.EXTRA_SUBJECT, "Chat Export - $titleCopy")
+                                                    putExtra(Intent.EXTRA_TEXT, transcript)
+                                                }
+                                            }
+                                            runCatching {
+                                                context.startActivity(Intent.createChooser(intent, "Export chat"))
+                                            }.onFailure {
+                                                snackbarHostState.showSnackbar("No share app available.")
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_submenu_export_chat")
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Add shortcut",
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                    },
+                                    onClick = {
+                                        showChatSubMoreMenu = false
+                                        val cid = activeChat?.id.orEmpty()
+                                        if (cid.isBlank()) return@DropdownMenuItem
+                                        if (ShortcutManagerCompat.isRequestPinShortcutSupported(context)) {
+                                            val launchIntent = Intent(context, com.example.MainActivity::class.java).apply {
+                                                action = Intent.ACTION_VIEW
+                                                putExtra(PipNotificationHelper.EXTRA_OPEN_CHAT_ID, cid)
+                                                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                            }
+                                            val shortcut = ShortcutInfoCompat.Builder(context, "pipvoice_chat_$cid")
+                                                .setShortLabel(chatTitle.take(24).ifBlank { "Chat" })
+                                                .setLongLabel(chatTitle.take(40).ifBlank { "PipVoice Chat" })
+                                                .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
+                                                .setIntent(launchIntent)
+                                                .build()
+                                            val pinned = runCatching {
+                                                ShortcutManagerCompat.requestPinShortcut(context, shortcut, null)
+                                            }.getOrDefault(false)
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    if (pinned) "Shortcut requested for $chatTitle"
+                                                    else "Could not add shortcut on this launcher"
+                                                )
+                                            }
+                                        } else {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("Launcher does not support pinned shortcuts")
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_submenu_add_shortcut")
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Add to list",
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                    },
+                                    onClick = {
+                                        showChatSubMoreMenu = false
+                                        showAddToListDialog = true
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_submenu_add_to_list")
                                 )
                             }
                         }
@@ -944,11 +1250,33 @@ fun ChatRoomScreen(
                     )
                 }
                 localWp.themeId.isNotBlank() && effectiveTheme != ChatWallpaperTheme.DEFAULT -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Brush.verticalGradient(effectiveTheme.colors))
-                    )
+                    val scenicRes = effectiveTheme.imageRes
+                    if (scenicRes != null) {
+                        val previewPainter = if (LocalInspectionMode.current) painterResource(scenicRes) else null
+                        AsyncImage(
+                            model = scenicRes,
+                            contentDescription = effectiveTheme.label,
+                            placeholder = previewPainter,
+                            error = previewPainter,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Color.Black.copy(
+                                        alpha = if (colors.isDark) effectiveTheme.scrimAlphaDark else effectiveTheme.scrimAlphaLight
+                                    )
+                                )
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Brush.verticalGradient(effectiveTheme.colors))
+                        )
+                    }
                 }
                 sharedWpBitmap != null -> {
                     Image(
@@ -964,11 +1292,33 @@ fun ChatRoomScreen(
                     )
                 }
                 effectiveTheme != ChatWallpaperTheme.DEFAULT -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Brush.verticalGradient(effectiveTheme.colors))
-                    )
+                    val scenicRes = effectiveTheme.imageRes
+                    if (scenicRes != null) {
+                        val previewPainter = if (LocalInspectionMode.current) painterResource(scenicRes) else null
+                        AsyncImage(
+                            model = scenicRes,
+                            contentDescription = effectiveTheme.label,
+                            placeholder = previewPainter,
+                            error = previewPainter,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Color.Black.copy(
+                                        alpha = if (colors.isDark) effectiveTheme.scrimAlphaDark else effectiveTheme.scrimAlphaLight
+                                    )
+                                )
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Brush.verticalGradient(effectiveTheme.colors))
+                        )
+                    }
                 }
                 else -> {
                     Image(
@@ -2344,7 +2694,7 @@ fun ChatRoomScreen(
             onTranslate = { lang ->
                 perChatLangOverride = lang
                 com.example.settings.PerChatTranslateStore.setLanguage(context, currentChatIdForTr, lang)
-                viewModel.translateVoiceNoteForReview(voiceMedia, lang)
+                viewModel.translateVoiceNoteForReview(context, voiceMedia, lang)
             },
             onSendOriginal = {
                 pendingVoiceReview = null
@@ -2448,6 +2798,210 @@ fun ChatRoomScreen(
                 }
             },
             onDismiss = { showWallpaperSheet = false }
+        )
+    }
+
+    if (showDisappearingDialog) {
+        DisappearingMessagesDialog(
+            currentHours = activeChat?.disappearingHours ?: 0,
+            onSelectHours = { hours ->
+                viewModel.updateDisappearingHours(hours)
+                val label = when (hours) {
+                    24 -> "24 hours"
+                    168 -> "7 days"
+                    720 -> "30 days"
+                    else -> "Off"
+                }
+                scope.launch {
+                    snackbarHostState.showSnackbar("Disappearing messages: $label")
+                }
+            },
+            onDismiss = { showDisappearingDialog = false }
+        )
+    }
+
+    if (showCreateGroupSheet) {
+        val availableContacts = remember(peerHandlesByUid, currentUserId) {
+            peerHandlesByUid.values
+                .filter { it.userId != currentUserId && it.userId.isNotBlank() }
+                .sortedBy { it.displayName.lowercase() }
+                .map { h ->
+                    Contact(
+                        id = h.userId,
+                        ownerId = currentUserId,
+                        contactUid = h.userId,
+                        contactHandle = h.handle,
+                        displayName = h.displayName.ifBlank { h.handle },
+                        about = h.about,
+                        avatarColorHex = h.avatarColorHex.ifBlank { "#4F46E5" }
+                    )
+                }
+        }
+        CreateGroupBottomSheet(
+            contacts = availableContacts,
+            isBusy = isCreatingGroup,
+            onDismiss = { if (!isCreatingGroup) showCreateGroupSheet = false },
+            onCreateGroup = { groupName, chosen ->
+                if (isCreatingGroup) return@CreateGroupBottomSheet
+                scope.launch {
+                    isCreatingGroup = true
+                    onCreateGroup(groupName, chosen)
+                        .onSuccess {
+                            showCreateGroupSheet = false
+                            snackbarHostState.showSnackbar("Group \"$groupName\" created")
+                        }
+                        .onFailure { err ->
+                            snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to create group")
+                        }
+                    isCreatingGroup = false
+                }
+            }
+        )
+    }
+
+    if (showReportDialog) {
+        val peerId = activeChat?.peerUidFor(currentUserId).orEmpty()
+        val canAlsoBlock = activeChat?.kind() == ChatKind.DIRECT && peerId.isNotBlank() && !isPeerBlocked
+        ReportChatDialog(
+            targetName = chatTitle,
+            canAlsoBlock = canAlsoBlock,
+            onSubmit = { reason, details, alsoBlock ->
+                showReportDialog = false
+                val targetId = peerId.ifBlank { activeChat?.createdBy.orEmpty() }
+                val cid = activeChat?.id.orEmpty()
+                if (targetId.isBlank()) {
+                    scope.launch { snackbarHostState.showSnackbar("Unable to report this chat.") }
+                    return@ReportChatDialog
+                }
+                scope.launch {
+                    onReportPeer(targetId, cid, reason, details, alsoBlock)
+                        .onSuccess {
+                            snackbarHostState.showSnackbar(
+                                if (alsoBlock) "$chatTitle reported and blocked"
+                                else "Report submitted. Thank you."
+                            )
+                        }
+                        .onFailure { err ->
+                            snackbarHostState.showSnackbar(err.localizedMessage ?: "Report failed")
+                        }
+                }
+            },
+            onDismiss = { showReportDialog = false }
+        )
+    }
+
+    if (showBlockConfirmDialog) {
+        val peerId = activeChat?.peerUidFor(currentUserId).orEmpty()
+        val peerHandle = peerHandlesByUid[peerId]
+        AlertDialog(
+            onDismissRequest = { showBlockConfirmDialog = false },
+            shape = com.example.ui.theme.AppPopupShape.Dialog,
+            title = {
+                Text(
+                    text = "Block $chatTitle?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text("Blocked contacts won't be able to call you or send you messages until you unblock them.")
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showBlockConfirmDialog = false },
+                    modifier = Modifier.testTag("block_confirm_cancel")
+                ) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showBlockConfirmDialog = false
+                        if (peerId.isNotBlank()) {
+                            onBlockPeer(
+                                peerId,
+                                chatTitle,
+                                peerHandle?.handle.orEmpty(),
+                                chatColorHex
+                            )
+                            scope.launch {
+                                snackbarHostState.showSnackbar("$chatTitle blocked")
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("block_confirm_btn")
+                ) {
+                    Text("Block")
+                }
+            }
+        )
+    }
+
+    if (showClearChatDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearChatDialog = false },
+            shape = com.example.ui.theme.AppPopupShape.Dialog,
+            title = {
+                Text(
+                    text = "Clear chat?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text("This clears previous messages from your view in this conversation.")
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showClearChatDialog = false },
+                    modifier = Modifier.testTag("clear_chat_confirm_cancel")
+                ) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearChatDialog = false
+                        val target = activeChat ?: return@Button
+                        scope.launch {
+                            onClearChat(target)
+                                .onSuccess { snackbarHostState.showSnackbar("Chat cleared") }
+                                .onFailure { err ->
+                                    snackbarHostState.showSnackbar(err.localizedMessage ?: "Could not clear chat")
+                                }
+                        }
+                    },
+                    modifier = Modifier.testTag("clear_chat_confirm_btn")
+                ) {
+                    Text("Clear")
+                }
+            }
+        )
+    }
+
+    if (showAddToListDialog) {
+        val cid = activeChat?.id.orEmpty()
+        AddToListDialog(
+            chatId = cid,
+            lists = chatLists,
+            onToggleList = { listId ->
+                if (cid.isNotBlank()) {
+                    val added = ChatListsStore.toggleChatInList(context, listId, cid)
+                    val listName = chatLists.firstOrNull { it.id == listId }?.name.orEmpty()
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            if (added) "Added to $listName" else "Removed from $listName"
+                        )
+                    }
+                }
+            },
+            onCreateList = { name ->
+                val created = ChatListsStore.createListAndAddChat(context, name, cid)
+                if (created != null) {
+                    scope.launch { snackbarHostState.showSnackbar("Added to ${created.name}") }
+                }
+            },
+            onDismiss = { showAddToListDialog = false }
         )
     }
 
@@ -2705,30 +3259,44 @@ private fun ChatWallpaperSheet(
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(ChatWallpaperTheme.entries, key = { it.id }) { theme ->
+                    val imgRes = theme.imageRes
                     Surface(
                         onClick = { onSelectTheme(theme) },
-                        shape = RectangleShape,
+                        shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
-                            .size(width = 78.dp, height = 104.dp)
+                            .size(width = if (theme.isScenic) 86.dp else 76.dp, height = 114.dp)
                             .testTag("wallpaper_theme_${theme.id}")
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(Brush.verticalGradient(theme.colors))
-                                .padding(6.dp),
-                            contentAlignment = Alignment.BottomCenter
                         ) {
+                            if (imgRes != null) {
+                                val previewPainter = if (LocalInspectionMode.current) painterResource(imgRes) else null
+                                AsyncImage(
+                                    model = imgRes,
+                                    contentDescription = theme.label,
+                                    placeholder = previewPainter,
+                                    error = previewPainter,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                             Surface(
-                                color = Color.Black.copy(alpha = 0.42f),
-                                shape = RectangleShape
+                                color = Color.Black.copy(alpha = 0.54f),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(6.dp)
                             ) {
                                 Text(
                                     text = theme.label,
                                     color = Color.White,
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }

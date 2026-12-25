@@ -1,5 +1,6 @@
 package com.example.ai
 
+import android.content.Context
 import android.util.Log
 import com.example.settings.ChatTranslateLanguage
 import com.google.firebase.Firebase
@@ -101,14 +102,44 @@ object VoiceAiTranslator {
         else -> ""
     }
 
+    private suspend fun translateAudioFileOnDevice(
+        context: Context,
+        audioFile: File,
+        targetLang: ChatTranslateLanguage
+    ): Result<VoiceTranslationPayload> {
+        val transcribed = OnDeviceAudioTranscriber.transcribeAudioFile(
+            context = context,
+            audioFile = audioFile,
+            targetLang = targetLang
+        )
+        return transcribed.fold(
+            onSuccess = { res ->
+                translateTranscriptOnDevice(
+                    transcript = res.transcript,
+                    targetLang = targetLang,
+                    sourceLangCode = res.detectedLangCode
+                )
+            },
+            onFailure = { err ->
+                Result.failure(err)
+            }
+        )
+    }
+
     suspend fun translateAudioFile(
         audioFile: File,
         mimeType: String,
         targetLang: ChatTranslateLanguage,
-        transcriptHint: String? = null
+        transcriptHint: String? = null,
+        context: Context? = null
     ): Result<VoiceTranslationPayload> = withContext(Dispatchers.IO) {
-        if (!transcriptHint.isNullOrBlank() && ChatAiTranslator.isCloudBypassed()) {
-            return@withContext translateTranscriptOnDevice(transcriptHint, targetLang)
+        if (ChatAiTranslator.isCloudBypassed()) {
+            if (!transcriptHint.isNullOrBlank()) {
+                return@withContext translateTranscriptOnDevice(transcriptHint, targetLang)
+            }
+            if (context != null && audioFile.exists() && audioFile.length() > 0L) {
+                return@withContext translateAudioFileOnDevice(context, audioFile, targetLang)
+            }
         }
         if (!audioFile.exists() || audioFile.length() == 0L) {
             if (!transcriptHint.isNullOrBlank()) {
@@ -124,17 +155,24 @@ object VoiceAiTranslator {
             }
             return@withContext Result.failure(t)
         }
-        translateAudioBytes(bytes, mimeType, targetLang, transcriptHint)
+        translateAudioBytes(bytes, mimeType, targetLang, transcriptHint, context, audioFile)
     }
 
     suspend fun translateAudioBytes(
         audioBytes: ByteArray,
         mimeType: String,
         targetLang: ChatTranslateLanguage,
-        transcriptHint: String? = null
+        transcriptHint: String? = null,
+        context: Context? = null,
+        sourceAudioFile: File? = null
     ): Result<VoiceTranslationPayload> = withContext(Dispatchers.IO) {
-        if (!transcriptHint.isNullOrBlank() && ChatAiTranslator.isCloudBypassed()) {
-            return@withContext translateTranscriptOnDevice(transcriptHint, targetLang)
+        if (ChatAiTranslator.isCloudBypassed()) {
+            if (!transcriptHint.isNullOrBlank()) {
+                return@withContext translateTranscriptOnDevice(transcriptHint, targetLang)
+            }
+            if (context != null && sourceAudioFile != null && sourceAudioFile.exists()) {
+                return@withContext translateAudioFileOnDevice(context, sourceAudioFile, targetLang)
+            }
         }
         if (audioBytes.isEmpty()) {
             if (!transcriptHint.isNullOrBlank()) {
@@ -166,6 +204,30 @@ object VoiceAiTranslator {
             text(promptText)
         }
 
+        val tryOnDeviceFallback: suspend () -> Result<VoiceTranslationPayload>? = {
+            when {
+                !transcriptHint.isNullOrBlank() ->
+                    translateTranscriptOnDevice(transcriptHint, targetLang)
+                context != null && sourceAudioFile != null && sourceAudioFile.exists() && sourceAudioFile.length() > 0L ->
+                    translateAudioFileOnDevice(context, sourceAudioFile, targetLang)
+                context != null -> {
+                    val tempFile = runCatching {
+                        File.createTempFile("voice_tr_", ".m4a", context.cacheDir).apply {
+                            writeBytes(audioBytes)
+                        }
+                    }.getOrNull()
+                    if (tempFile != null) {
+                        try {
+                            translateAudioFileOnDevice(context, tempFile, targetLang)
+                        } finally {
+                            runCatching { tempFile.delete() }
+                        }
+                    } else null
+                }
+                else -> null
+            }
+        }
+
         try {
             val primaryResult = withTimeout(TIMEOUT_MS) {
                 streamJson(primaryModel, requestContent)
@@ -176,16 +238,12 @@ object VoiceAiTranslator {
         } catch (primaryErr: Throwable) {
             if (isAppCheckFailure(primaryErr)) {
                 ChatAiTranslator.markAppCheckRejected(TAG)
-                if (!transcriptHint.isNullOrBlank()) {
-                    return@withContext translateTranscriptOnDevice(transcriptHint, targetLang)
-                }
+                tryOnDeviceFallback()?.let { return@withContext it }
                 return@withContext Result.failure(friendlyError(primaryErr))
             }
             if (!isTransientError(primaryErr)) {
                 Log.w(TAG, "Primary voice translate non-transient error: ${primaryErr.message}")
-                if (!transcriptHint.isNullOrBlank()) {
-                    return@withContext translateTranscriptOnDevice(transcriptHint, targetLang)
-                }
+                tryOnDeviceFallback()?.let { return@withContext it }
                 return@withContext Result.failure(friendlyError(primaryErr))
             }
             Log.w(TAG, "Primary model failed transiently, trying fallback: ${primaryErr.message}")
@@ -200,9 +258,7 @@ object VoiceAiTranslator {
                 if (isAppCheckFailure(fallbackErr)) {
                     ChatAiTranslator.markAppCheckRejected(TAG)
                 }
-                if (!transcriptHint.isNullOrBlank()) {
-                    return@withContext translateTranscriptOnDevice(transcriptHint, targetLang)
-                }
+                tryOnDeviceFallback()?.let { return@withContext it }
                 Log.w(TAG, "Fallback voice translate failed: ${fallbackErr.message}")
                 Result.failure(friendlyError(fallbackErr))
             }
@@ -275,7 +331,7 @@ object VoiceAiTranslator {
         val msg = (t.message ?: "").lowercase()
         return when {
             isAppCheckFailure(t) ->
-                VoiceAppCheckException("Cloud voice AI is unavailable on this build. Use On-Device Speak / Type below to translate instantly.")
+                VoiceAppCheckException("Could not translate voice automatically on this build. Tap Speak / Type below to translate.")
             msg.contains("timeout") || msg.contains("network") || msg.contains("unavailable") ->
                 IllegalStateException("Network is slow right now. Please try again or send the original voice note.")
             else -> IllegalStateException(t.localizedMessage ?: "Voice translation failed.")
