@@ -118,8 +118,11 @@ fun VoiceReviewTranslateDialog(
     }
     var isListening by remember { mutableStateOf(false) }
     var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
-    val recognitionAvailable = remember(context) {
-        runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
+    val serviceComponent = remember(context) {
+        com.example.ai.OnDeviceAudioTranscriber.resolveRecognitionServiceComponent(context)
+    }
+    val recognitionAvailable = remember(context, serviceComponent) {
+        serviceComponent != null || runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
     }
 
     var isPlayingOriginal by remember { mutableStateOf(false) }
@@ -155,13 +158,13 @@ fun VoiceReviewTranslateDialog(
         stopOriginal()
         voiceReader.stop()
         errorMsg = null
-        if (!recognitionAvailable) {
-            errorMsg = "Speech recognition is not available on this device. Please type the text below."
-            return
-        }
         stopListening()
         runCatching {
-            val sr = SpeechRecognizer.createSpeechRecognizer(context).apply {
+            val sr = (if (serviceComponent != null) {
+                SpeechRecognizer.createSpeechRecognizer(context, serviceComponent)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(context)
+            }).apply {
                 setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
                         isListening = true

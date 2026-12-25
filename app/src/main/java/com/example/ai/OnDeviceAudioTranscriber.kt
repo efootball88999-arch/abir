@@ -1,6 +1,7 @@
 package com.example.ai
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -15,6 +16,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.speech.RecognitionListener
+import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
@@ -78,9 +80,10 @@ object OnDeviceAudioTranscriber {
             return Result.failure(IllegalArgumentException("Voice recording file is empty or missing."))
         }
 
+        val serviceComponent = resolveRecognitionServiceComponent(appContext)
         val hasStandard = runCatching {
             SpeechRecognizer.isRecognitionAvailable(appContext)
-        }.getOrDefault(false)
+        }.getOrDefault(false) || serviceComponent != null
         val hasOnDevice = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext) }.getOrDefault(false)
         } else {
@@ -88,11 +91,7 @@ object OnDeviceAudioTranscriber {
         }
 
         if (!hasStandard && !hasOnDevice) {
-            return Result.failure(
-                VoiceAppCheckException(
-                    "Speech recognition service is unavailable on this phone. Tap Speak / Type below to translate."
-                )
-            )
+            Log.w(TAG, "isRecognitionAvailable=false and no RecognitionService found; still trying default factory.")
         }
 
         val candidates = buildLocaleCandidates(targetLang)
@@ -105,7 +104,7 @@ object OnDeviceAudioTranscriber {
             }
             if (pcmBytes != null && pcmBytes.size >= 3200) {
                 val backends = buildList {
-                    if (hasStandard) add(false)
+                    add(false) // standard (explicit component or default)
                     if (hasOnDevice) add(true)
                 }
                 for (useOnDevice in backends) {
@@ -115,7 +114,8 @@ object OnDeviceAudioTranscriber {
                                 context = appContext,
                                 pcmBytes = pcmBytes,
                                 bcp47 = candidate.bcp47,
-                                useOnDeviceRecognizer = useOnDevice
+                                useOnDeviceRecognizer = useOnDevice,
+                                serviceComponent = serviceComponent
                             )
                         } catch (ce: CancellationException) {
                             throw ce
@@ -169,7 +169,8 @@ object OnDeviceAudioTranscriber {
                 recognizeViaPlaybackBridge(
                     context = appContext,
                     audioFile = audioFile,
-                    bcp47 = candidate.bcp47
+                    bcp47 = candidate.bcp47,
+                    serviceComponent = serviceComponent
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -202,13 +203,44 @@ object OnDeviceAudioTranscriber {
     }
 
     /**
+     * Resolves the best installed RecognitionService component (preferring Google Speech Services /
+     * Google App / Android System Intelligence), working cleanly across Android 11+ package visibility.
+     */
+    fun resolveRecognitionServiceComponent(context: Context): ComponentName? {
+        return runCatching {
+            val intent = Intent(RecognitionService.SERVICE_INTERFACE)
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.queryIntentServices(
+                    intent,
+                    PackageManager.ResolveInfoFlags.of(0L)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.queryIntentServices(intent, 0)
+            }
+            if (resolved.isEmpty()) return@runCatching null
+            val preferredPackages = listOf(
+                "com.google.android.googlequicksearchbox",
+                "com.google.android.tts",
+                "com.google.android.as"
+            )
+            val chosen = preferredPackages.firstNotNullOfOrNull { pkg ->
+                resolved.firstOrNull { it.serviceInfo?.packageName == pkg }
+            } ?: resolved.first()
+            val si = chosen.serviceInfo ?: return@runCatching null
+            ComponentName(si.packageName, si.name)
+        }.getOrNull()
+    }
+
+    /**
      * Plays the recorded voice file through MediaPlayer while SpeechRecognizer listens on API < 33.
      * Temporarily ensures STREAM_MUSIC is audible if muted, then restores the exact original volume.
      */
     private suspend fun recognizeViaPlaybackBridge(
         context: Context,
         audioFile: File,
-        bcp47: String
+        bcp47: String,
+        serviceComponent: ComponentName?
     ): AttemptResult {
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val originalVolume = runCatching {
@@ -259,7 +291,11 @@ object OnDeviceAudioTranscriber {
                 withContext(Dispatchers.Main) {
                     suspendCancellableCoroutine<AttemptResult> { cont ->
                         val sr = runCatching {
-                            SpeechRecognizer.createSpeechRecognizer(context)
+                            if (serviceComponent != null) {
+                                SpeechRecognizer.createSpeechRecognizer(context, serviceComponent)
+                            } else {
+                                SpeechRecognizer.createSpeechRecognizer(context)
+                            }
                         }.getOrElse { err ->
                             if (cont.isActive) {
                                 cont.resume(AttemptResult(errorMessage = err.localizedMessage))
@@ -454,10 +490,11 @@ object OnDeviceAudioTranscriber {
         context: Context,
         pcmBytes: ByteArray,
         bcp47: String,
-        useOnDeviceRecognizer: Boolean
+        useOnDeviceRecognizer: Boolean,
+        serviceComponent: ComponentName?
     ): AttemptResult {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            return AttemptResult(errorMessage = "Android 13+ required for recorded audio recognition.")
+            return AttemptResult(errorMessage = "Android 13+ required for silent PCM recognition.")
         }
 
         val pipe = runCatching { ParcelFileDescriptor.createPipe() }.getOrElse {
@@ -473,10 +510,10 @@ object OnDeviceAudioTranscriber {
                 withContext(Dispatchers.Main) {
                     suspendCancellableCoroutine<AttemptResult> { cont ->
                         val sr = runCatching {
-                            if (useOnDeviceRecognizer) {
-                                SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-                            } else {
-                                SpeechRecognizer.createSpeechRecognizer(context)
+                            when {
+                                useOnDeviceRecognizer -> SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                                serviceComponent != null -> SpeechRecognizer.createSpeechRecognizer(context, serviceComponent)
+                                else -> SpeechRecognizer.createSpeechRecognizer(context)
                             }
                         }.getOrElse { err ->
                             if (cont.isActive) {
