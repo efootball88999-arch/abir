@@ -1,10 +1,16 @@
 package com.example.ai
 
+import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaPlayer
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
@@ -12,10 +18,12 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.example.settings.ChatTranslateLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -36,9 +44,11 @@ data class AudioTranscriptResult(
 )
 
 /**
- * Automatically transcribes recorded voice note files (.m4a / .3gp / etc.) directly on-device
- * using Android's MediaExtractor + MediaCodec decoder piped into SpeechRecognizer via
- * EXTRA_AUDIO_SOURCE (Android 13 / API 33+).
+ * Automatically transcribes recorded voice note files (.m4a / .3gp / etc.) on ALL Android versions:
+ *  - Android 13+ (API 33+): Silent direct PCM pipe via MediaExtractor + MediaCodec ->
+ *    SpeechRecognizer (EXTRA_AUDIO_SOURCE).
+ *  - Android 7–12 (API 24–32): Automated MediaPlayer + SpeechRecognizer acoustic bridge
+ *    (briefly plays the recorded note while listening, auto-restoring media volume afterward).
  *
  * Requires zero API keys and zero Firebase App Check attestation, enabling instant voice
  * translation on any installed APK even when cloud Gemini AI is unavailable.
@@ -67,87 +77,339 @@ object OnDeviceAudioTranscriber {
         if (!audioFile.exists() || audioFile.length() == 0L) {
             return Result.failure(IllegalArgumentException("Voice recording file is empty or missing."))
         }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            return Result.failure(
-                VoiceAppCheckException(
-                    "Automatic on-device voice transcription requires Android 13+. Tap Speak / Type below to translate."
-                )
-            )
-        }
-
-        val pcmBytes = withContext(Dispatchers.IO) {
-            decodeAudioToPcm16Mono16k(audioFile)
-        }
-        if (pcmBytes == null || pcmBytes.size < 3200) {
-            return Result.failure(
-                VoiceAppCheckException(
-                    "Could not decode this voice recording automatically. Tap Speak / Type below to translate."
-                )
-            )
-        }
 
         val hasStandard = runCatching {
             SpeechRecognizer.isRecognitionAvailable(appContext)
         }.getOrDefault(false)
-        val hasOnDevice = runCatching {
-            SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
-        }.getOrDefault(false)
+        val hasOnDevice = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext) }.getOrDefault(false)
+        } else {
+            false
+        }
 
         if (!hasStandard && !hasOnDevice) {
             return Result.failure(
                 VoiceAppCheckException(
-                    "Speech recognition service is unavailable on this phone. Tap Type below to translate."
+                    "Speech recognition service is unavailable on this phone. Tap Speak / Type below to translate."
                 )
             )
         }
 
-        // Order recognizer backends: prefer standard SpeechRecognizer first (broadest Bengali/Hindi/English
-        // accuracy on ColorOS/MIUI/Pixel), and fall back to dedicated on-device engine if available.
-        val backends = buildList {
-            if (hasStandard) add(false) // standard (supports Google Speech Services)
-            if (hasOnDevice) add(true)  // strictly on-device
-        }
         val candidates = buildLocaleCandidates(targetLang)
-
         var lastErr = "Could not detect clear speech in this recording."
-        for (useOnDevice in backends) {
-            for (candidate in candidates) {
-                val attempt = try {
-                    recognizeFromPcm(
-                        context = appContext,
-                        pcmBytes = pcmBytes,
-                        bcp47 = candidate.bcp47,
-                        useOnDeviceRecognizer = useOnDevice
-                    )
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    Log.w(TAG, "Recognizer attempt failed (onDevice=$useOnDevice, lang=${candidate.bcp47}): ${t.message}")
-                    AttemptResult(errorMessage = t.localizedMessage)
-                }
 
-                val text = attempt.transcript?.trim().orEmpty()
-                if (text.isNotBlank()) {
-                    val detected = refineDetectedCode(text, candidate.langCode)
-                    Log.i(TAG, "Auto-transcribed ${text.length} chars (lang=$detected, onDevice=$useOnDevice)")
-                    return Result.success(AudioTranscriptResult(transcript = text, detectedLangCode = detected))
+        // --- Path A: Android 13+ (API 33+) silent direct PCM pipe ---
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val pcmBytes = withContext(Dispatchers.IO) {
+                decodeAudioToPcm16Mono16k(audioFile)
+            }
+            if (pcmBytes != null && pcmBytes.size >= 3200) {
+                val backends = buildList {
+                    if (hasStandard) add(false)
+                    if (hasOnDevice) add(true)
                 }
+                for (useOnDevice in backends) {
+                    for (candidate in candidates) {
+                        val attempt = try {
+                            recognizeFromPcm(
+                                context = appContext,
+                                pcmBytes = pcmBytes,
+                                bcp47 = candidate.bcp47,
+                                useOnDeviceRecognizer = useOnDevice
+                            )
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "PCM pipe attempt failed (onDevice=$useOnDevice, lang=${candidate.bcp47}): ${t.message}")
+                            AttemptResult(errorMessage = t.localizedMessage)
+                        }
 
-                if (!attempt.errorMessage.isNullOrBlank()) {
-                    lastErr = attempt.errorMessage
+                        val text = attempt.transcript?.trim().orEmpty()
+                        if (text.isNotBlank()) {
+                            val detected = refineDetectedCode(text, candidate.langCode)
+                            Log.i(TAG, "Auto-transcribed ${text.length} chars via PCM pipe (lang=$detected)")
+                            return Result.success(AudioTranscriptResult(transcript = text, detectedLangCode = detected))
+                        }
+
+                        if (!attempt.errorMessage.isNullOrBlank()) {
+                            lastErr = attempt.errorMessage
+                        }
+                        if (attempt.errorCode == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ||
+                            attempt.errorCode == SpeechRecognizer.ERROR_CLIENT
+                        ) {
+                            break
+                        }
+                    }
                 }
-                // Stop retrying locales on this backend if the backend itself cannot run at all.
-                if (attempt.errorCode == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ||
-                    attempt.errorCode == SpeechRecognizer.ERROR_CLIENT
-                ) {
-                    break
-                }
+            }
+            return Result.failure(
+                VoiceAppCheckException("$lastErr Tap Speak / Type below to translate manually.")
+            )
+        }
+
+        // --- Path B: Android 7–12 (API 24–32) automated MediaPlayer + SpeechRecognizer bridge ---
+        val hasMicPerm = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMicPerm) {
+            return Result.failure(
+                VoiceAppCheckException(
+                    "Microphone permission is needed to transcribe this voice note. Tap Speak / Type below to translate."
+                )
+            )
+        }
+
+        // Try the two most likely locales (e.g., bn-BD then en-US when targeting English) to keep
+        // playback brief and responsive on Android 7–12 devices.
+        val legacyCandidates = candidates.take(2)
+        for ((idx, candidate) in legacyCandidates.withIndex()) {
+            if (idx > 0) delay(350L)
+            val attempt = try {
+                recognizeViaPlaybackBridge(
+                    context = appContext,
+                    audioFile = audioFile,
+                    bcp47 = candidate.bcp47
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.w(TAG, "Playback bridge failed (lang=${candidate.bcp47}): ${t.message}")
+                AttemptResult(errorMessage = t.localizedMessage)
+            }
+
+            val text = attempt.transcript?.trim().orEmpty()
+            if (text.isNotBlank()) {
+                val detected = refineDetectedCode(text, candidate.langCode)
+                Log.i(TAG, "Auto-transcribed ${text.length} chars via playback bridge (lang=$detected)")
+                return Result.success(AudioTranscriptResult(transcript = text, detectedLangCode = detected))
+            }
+
+            if (!attempt.errorMessage.isNullOrBlank()) {
+                lastErr = attempt.errorMessage
+            }
+            if (attempt.errorCode == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ||
+                attempt.errorCode == SpeechRecognizer.ERROR_NETWORK ||
+                attempt.errorCode == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
+            ) {
+                break
             }
         }
 
         return Result.failure(
             VoiceAppCheckException("$lastErr Tap Speak / Type below to translate manually.")
         )
+    }
+
+    /**
+     * Plays the recorded voice file through MediaPlayer while SpeechRecognizer listens on API < 33.
+     * Temporarily ensures STREAM_MUSIC is audible if muted, then restores the exact original volume.
+     */
+    private suspend fun recognizeViaPlaybackBridge(
+        context: Context,
+        audioFile: File,
+        bcp47: String
+    ): AttemptResult {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val originalVolume = runCatching {
+            audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC)
+        }.getOrNull()
+        val maxVolume = runCatching {
+            audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        }.getOrNull() ?: 0
+        var volumeBoosted = false
+
+        var mediaPlayer: MediaPlayer? = null
+        var recognizer: SpeechRecognizer? = null
+        var stopFlushJob: Job? = null
+
+        // Pre-prepare MediaPlayer on IO to measure duration and avoid blocking Main thread.
+        val prepared = withContext(Dispatchers.IO) {
+            runCatching {
+                MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    setDataSource(audioFile.absolutePath)
+                    prepare()
+                }
+            }.getOrNull()
+        } ?: return AttemptResult(errorMessage = "Could not play voice recording for transcription.")
+
+        mediaPlayer = prepared
+        val durationMs = runCatching { prepared.duration.toLong() }.getOrDefault(5_000L).coerceAtLeast(1_000L)
+        val timeoutMs = (durationMs + 10_000L).coerceIn(12_000L, 45_000L)
+
+        // Ensure speaker volume is audible enough for the recognizer to hear the playback.
+        if (audioManager != null && originalVolume != null && maxVolume > 0) {
+            val targetMin = (maxVolume * 0.72f).toInt().coerceAtLeast(1)
+            if (originalVolume < targetMin) {
+                runCatching {
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetMin, 0)
+                    volumeBoosted = true
+                }
+            }
+        }
+
+        return try {
+            val result = withTimeoutOrNull(timeoutMs) {
+                withContext(Dispatchers.Main) {
+                    suspendCancellableCoroutine<AttemptResult> { cont ->
+                        val sr = runCatching {
+                            SpeechRecognizer.createSpeechRecognizer(context)
+                        }.getOrElse { err ->
+                            if (cont.isActive) {
+                                cont.resume(AttemptResult(errorMessage = err.localizedMessage))
+                            }
+                            return@suspendCancellableCoroutine
+                        }
+                        recognizer = sr
+
+                        var bestPartial = ""
+                        var playbackStarted = false
+                        var finished = false
+
+                        val finishOnce: (AttemptResult) -> Unit = { res ->
+                            if (!finished) {
+                                finished = true
+                                stopFlushJob?.cancel()
+                                if (cont.isActive) cont.resume(res)
+                            }
+                        }
+
+                        prepared.setOnCompletionListener {
+                            stopFlushJob?.cancel()
+                            stopFlushJob = launch(Dispatchers.Main) {
+                                // Brief grace period so SpeechRecognizer flushes trailing syllables.
+                                delay(900L)
+                                runCatching { sr.stopListening() }
+                                delay(2_500L)
+                                if (bestPartial.isNotBlank()) {
+                                    finishOnce(AttemptResult(transcript = bestPartial))
+                                } else {
+                                    finishOnce(
+                                        AttemptResult(
+                                            errorCode = SpeechRecognizer.ERROR_NO_MATCH,
+                                            errorMessage = "No clear speech detected in this voice note."
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        prepared.setOnErrorListener { _, _, _ ->
+                            runCatching { sr.stopListening() }
+                            false
+                        }
+
+                        val startPlaybackOnce: () -> Unit = {
+                            if (!playbackStarted && !finished) {
+                                playbackStarted = true
+                                runCatching { prepared.start() }.onFailure { err ->
+                                    finishOnce(AttemptResult(errorMessage = err.localizedMessage))
+                                }
+                            }
+                        }
+
+                        sr.setRecognitionListener(object : RecognitionListener {
+                            override fun onReadyForSpeech(params: Bundle?) {
+                                startPlaybackOnce()
+                            }
+
+                            override fun onBeginningOfSpeech() {}
+                            override fun onRmsChanged(rmsdB: Float) {}
+                            override fun onBufferReceived(buffer: ByteArray?) {}
+                            override fun onEndOfSpeech() {}
+
+                            override fun onError(error: Int) {
+                                runCatching { if (prepared.isPlaying) prepared.stop() }
+                                if (bestPartial.isNotBlank()) {
+                                    finishOnce(AttemptResult(transcript = bestPartial))
+                                } else {
+                                    finishOnce(
+                                        AttemptResult(
+                                            errorCode = error,
+                                            errorMessage = errorToMessage(error)
+                                        )
+                                    )
+                                }
+                            }
+
+                            override fun onResults(results: Bundle?) {
+                                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                val top = matches?.firstOrNull()?.trim().orEmpty()
+                                val resolved = top.ifBlank { bestPartial }
+                                if (resolved.isNotBlank()) {
+                                    finishOnce(AttemptResult(transcript = resolved))
+                                } else {
+                                    finishOnce(
+                                        AttemptResult(
+                                            errorCode = SpeechRecognizer.ERROR_NO_MATCH,
+                                            errorMessage = "No clear speech detected in this voice note."
+                                        )
+                                    )
+                                }
+                            }
+
+                            override fun onPartialResults(partialResults: Bundle?) {
+                                val partial = partialResults
+                                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                    ?.firstOrNull()
+                                    ?.trim()
+                                    .orEmpty()
+                                if (partial.isNotBlank()) {
+                                    bestPartial = partial
+                                }
+                            }
+
+                            override fun onEvent(eventType: Int, params: Bundle?) {}
+                        })
+
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(
+                                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                            )
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, bcp47)
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, bcp47)
+                            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, durationMs)
+                        }
+
+                        runCatching {
+                            sr.startListening(intent)
+                        }.onFailure { err ->
+                            finishOnce(AttemptResult(errorMessage = err.localizedMessage))
+                        }
+
+                        cont.invokeOnCancellation {
+                            runCatching { sr.cancel() }
+                            runCatching { if (prepared.isPlaying) prepared.stop() }
+                        }
+                    }
+                }
+            }
+            result ?: AttemptResult(errorMessage = "Voice transcription timed out.")
+        } finally {
+            stopFlushJob?.cancel()
+            withContext(Dispatchers.Main) {
+                runCatching { recognizer?.destroy() }
+            }
+            runCatching {
+                if (mediaPlayer.isPlaying) mediaPlayer.stop()
+            }
+            runCatching { mediaPlayer.release() }
+            if (volumeBoosted && audioManager != null && originalVolume != null) {
+                runCatching {
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, originalVolume, 0)
+                }
+            }
+        }
     }
 
     private fun buildLocaleCandidates(targetLang: ChatTranslateLanguage): List<LocaleCandidate> {

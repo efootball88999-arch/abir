@@ -352,6 +352,8 @@ fun VoiceReviewTranslateDialog(
                 Button(
                     onClick = {
                         if (isTranslating) return@Button
+                        stopOriginal()
+                        voiceReader.stop()
                         stopListening()
                         errorMsg = null
                         scope.launch {
@@ -391,7 +393,13 @@ fun VoiceReviewTranslateDialog(
                             color = MaterialTheme.colorScheme.onPrimary
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Transcribing & translating...")
+                        Text(
+                            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
+                                "Listening & translating..."
+                            } else {
+                                "Transcribing & translating..."
+                            }
+                        )
                     } else {
                         Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
