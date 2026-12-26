@@ -13,7 +13,7 @@
     {
       "binding": "DB",
       "database_name": "pipchat_automation_db",
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "database_id": "a91b3d28-a525-45ff-a335-52ee0e0f6b5d",
       "migrations_dir": "migrations"
     }
   ],
