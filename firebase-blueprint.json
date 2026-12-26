@@ -614,6 +614,18 @@
     "/appReleases/{releaseId}": {
       "schema": { "$ref": "#/entities/AppRelease" },
       "description": "Latest published app release metadata (/appReleases/latest)."
+    },
+    "/users/{userId}/scheduledMessages/{scheduleId}": {
+      "schema": { "type": "object", "title": "ScheduledMessage" },
+      "description": "Owner-isolated scheduled auto messages with uniqueMessageId duplicate prevention, timezone, recurrence, and retry tracking."
+    },
+    "/users/{userId}/autoReplyRules/{ruleId}": {
+      "schema": { "type": "object", "title": "AutoReplyRule" },
+      "description": "Owner-isolated smart auto reply rules supporting exact, keyword, Banglish fuzzy, and AI semantic matching."
+    },
+    "/users/{userId}/autoReplyHistory/{historyId}": {
+      "schema": { "type": "object", "title": "AutoReplyHistory" },
+      "description": "Owner-isolated audit log of incoming messages, matched rules, and sent auto replies."
     }
   }
 }

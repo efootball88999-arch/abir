@@ -589,7 +589,7 @@ class BartaRepository(
                 "messageType" to "text",
                 "replyToMessageId" to replyTo?.id?.take(128),
                 "replyToSenderName" to replyTo?.senderName?.take(60),
-                "replyToText" to replyTo?.text?.take(200),
+                "replyToText" to replyTo?.text?.let { com.example.effects.MessageEffectCodec.stripPrefix(it).take(200) },
                 "starredByUids" to emptyList<String>(),
                 "readByUids" to listOf(uid),
                 "edited" to false,
@@ -600,9 +600,10 @@ class BartaRepository(
 
             msgRef.set(msgPayload).await()
 
+            val previewClean = com.example.ai.TextTranslationPair.readableText(cleanText)
             chatRef.update(
                 mapOf(
-                    "lastMessageText" to cleanText.take(500),
+                    "lastMessageText" to previewClean.take(500),
                     "lastMessageSenderId" to uid,
                     "lastMessageSenderName" to senderName,
                     "lastMessageType" to "text",
@@ -1481,7 +1482,7 @@ class BartaRepository(
             msgRef.set(payload).await()
             chatRef.update(
                 mapOf(
-                    "lastMessageText" to sourceMessage.text.take(500),
+                    "lastMessageText" to com.example.ai.TextTranslationPair.readableText(sourceMessage.text).take(500),
                     "lastMessageSenderId" to uid,
                     "lastMessageSenderName" to senderName,
                     "lastMessageType" to sourceMessage.messageType,

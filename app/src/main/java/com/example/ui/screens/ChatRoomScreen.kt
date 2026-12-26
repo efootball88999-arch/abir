@@ -190,6 +190,7 @@ import com.example.ui.components.ReactionBurstEvent
 import com.example.ui.components.StyledBubbleContainer
 import com.example.ui.components.VoiceMessageBubble
 import com.example.ui.components.fileIconForMimeOrName
+import com.example.ui.components.formatMessageFullDateTime
 import com.example.ui.components.formatMessageTimeOnly
 import com.example.ui.components.resolveBubbleVisuals
 import com.example.ui.components.SwipeToReplyBox
@@ -219,6 +220,17 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import com.example.effects.MessageBubbleBoundsRegistry
+import com.example.effects.MessageEffectCodec
+import com.example.effects.MessageEffectEvent
+import com.example.effects.MessageEffectOverlay
+import com.example.effects.MessageEffectRevealState
+import com.example.effects.MessageEffectSoundEngine
+import com.example.effects.MessageEffectsStore
 import com.example.ui.theme.LocalBartaColors
 import com.example.viewmodel.ChatViewModel
 import com.example.viewmodel.SecretUiPrompt
@@ -262,6 +274,7 @@ fun ChatRoomScreen(
     onOpenCustomizeChat: () -> Unit = {},
     onOpenProfileInfo: () -> Unit = {},
     onOpenMediaGallery: () -> Unit = {},
+    onOpenScheduleMessage: (String) -> Unit = {},
     onRequestVideoPip: (() -> Unit)? = null,
     initialOpenSearch: Boolean = false
 ) {
@@ -318,6 +331,12 @@ fun ChatRoomScreen(
     var isSearchOpen by remember(initialOpenSearch) { mutableStateOf(initialOpenSearch) }
     var messageSearchQuery by remember { mutableStateOf("") }
     var activeReactionBurst by remember { mutableStateOf<ReactionBurstEvent?>(null) }
+    var activeMessageEffect by remember { mutableStateOf<MessageEffectEvent?>(null) }
+    val messageEffectsConfig by MessageEffectsStore.config.collectAsStateWithLifecycle()
+    val fxSeededMessageIds = remember(viewModel) { mutableSetOf<String>() }
+    val messageBubbleBoundsRegistry = remember(viewModel) { MessageBubbleBoundsRegistry() }
+    val messageEffectRevealState = remember(viewModel) { MessageEffectRevealState() }
+    var fxInitialLoadSeeded by remember(viewModel) { mutableStateOf(false) }
     var actionTargetMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var forwardTargetMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
@@ -352,6 +371,7 @@ fun ChatRoomScreen(
     var hidePinnedBanner by remember { mutableStateOf(false) }
     var showSmartReplies by remember { mutableStateOf(true) }
     var expandedSeenByMessageId by remember { mutableStateOf<String?>(null) }
+    var expandedTimestampMessageId by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(voiceRecorder) {
         onDispose {
@@ -551,6 +571,14 @@ fun ChatRoomScreen(
     val clearedCutoffMs = activeChatForFilter?.clearedAtFor(currentUserId) ?: 0L
     val isGroupChatRoom = activeChatForFilter?.kind() == ChatKind.GROUP
     val rawMessages = (messagesState as? UiState.Success)?.data.orEmpty()
+    val pendingEffectRevealMessageId = if (fxInitialLoadSeeded && messageEffectsConfig.enabled) {
+        rawMessages.lastOrNull()?.takeIf {
+            it.id !in fxSeededMessageIds &&
+                !it.deleted &&
+                it.messageType != "system" &&
+                it.messageType != "call"
+        }?.id
+    } else null
     val visibleMessages = remember(rawMessages, clearedCutoffMs) {
         val base = rawMessages.filterNot { GroupCodecPrefixes.isHiddenControlMessage(it.text) }
         if (clearedCutoffMs <= 0L) base
@@ -1148,6 +1176,22 @@ fun ChatRoomScreen(
                                         .heightIn(min = 48.dp)
                                         .testTag("chat_submenu_add_to_list")
                                 )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Schedule message",
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                    },
+                                    onClick = {
+                                        showChatSubMoreMenu = false
+                                        val cid = activeChat?.id.orEmpty()
+                                        if (cid.isNotBlank()) onOpenScheduleMessage(cid)
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_submenu_schedule_message")
+                                )
                             }
                         }
                     },
@@ -1461,12 +1505,22 @@ fun ChatRoomScreen(
                                                     }
                                                 },
                                                 onSingleTapSeenBy = {
-                                                    if (isGroupChatRoom && !msg.deleted && msg.messageType != "system") {
-                                                        expandedSeenByMessageId =
-                                                            if (expandedSeenByMessageId == msg.id) null else msg.id
+                                                    if (!msg.deleted && msg.messageType != "system") {
+                                                        expandedTimestampMessageId =
+                                                            if (expandedTimestampMessageId == msg.id) null else msg.id
+                                                        if (isGroupChatRoom) {
+                                                            expandedSeenByMessageId =
+                                                                if (expandedSeenByMessageId == msg.id) null else msg.id
+                                                        }
                                                     }
                                                 },
+                                                showTimestampInline = expandedTimestampMessageId == msg.id,
                                                 showSeenByInline = isGroupChatRoom && expandedSeenByMessageId == msg.id,
+                                                onBubbleBoundsChanged = { rect ->
+                                                    messageBubbleBoundsRegistry.update(msg.id, rect)
+                                                },
+                                                revealState = messageEffectRevealState,
+                                                isAwaitingEffectReveal = (msg.id == pendingEffectRevealMessageId),
                                                 memberNamesByUid = groupMemberNamesByUid,
                                                 peerHandlesByUid = peerHandlesByUid,
                                                 myDisplayName = myDisplayName,
@@ -2167,6 +2221,54 @@ fun ChatRoomScreen(
                 onFinished = { activeReactionBurst = null },
                 modifier = Modifier.fillMaxSize()
             )
+
+            // Real-time Advanced Message Effects overlay (non-blocking, auto-cleaned on finish)
+            val currentMessagesList = (messagesState as? UiState.Success)?.data.orEmpty()
+            LaunchedEffect(currentMessagesList.size, currentMessagesList.lastOrNull()?.id, messageEffectsConfig.enabled) {
+                if (!fxInitialLoadSeeded) {
+                    if (currentMessagesList.isNotEmpty() || messagesState is UiState.Success) {
+                        currentMessagesList.forEach { fxSeededMessageIds.add(it.id) }
+                        fxInitialLoadSeeded = true
+                    }
+                    return@LaunchedEffect
+                }
+                val newest = currentMessagesList.lastOrNull() ?: return@LaunchedEffect
+                if (newest.id in fxSeededMessageIds) return@LaunchedEffect
+                fxSeededMessageIds.add(newest.id)
+                if (!messageEffectsConfig.enabled || newest.deleted || newest.messageType == "system" || newest.messageType == "call") {
+                    return@LaunchedEffect
+                }
+                if (!MessageEffectsStore.markPlayedIfNew(newest.id)) return@LaunchedEffect
+                val (embeddedEffect, _) = MessageEffectCodec.decode(newest.text)
+                val isMineNew = newest.senderId == currentUserId
+                val resolvedEffect = embeddedEffect ?: if (isMineNew) {
+                    messageEffectsConfig.sentEffect
+                } else {
+                    messageEffectsConfig.receivedEffect
+                }
+                messageEffectRevealState.begin(newest.id, messageEffectsConfig.reduceMotion)
+                activeMessageEffect = MessageEffectEvent(
+                    id = System.nanoTime(),
+                    effect = resolvedEffect,
+                    isSentByMe = isMineNew,
+                    durationMs = messageEffectsConfig.resolveDurationMs(resolvedEffect),
+                    reduceMotion = messageEffectsConfig.reduceMotion,
+                    targetMessageId = newest.id
+                )
+                MessageEffectSoundEngine.play(
+                    context = context,
+                    effect = resolvedEffect,
+                    config = messageEffectsConfig
+                )
+            }
+
+            MessageEffectOverlay(
+                event = activeMessageEffect,
+                onFinished = { activeMessageEffect = null },
+                resolveTargetRectInRoot = { id -> messageBubbleBoundsRegistry.get(id) },
+                revealState = messageEffectRevealState,
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 
@@ -2360,7 +2462,7 @@ fun ChatRoomScreen(
                             icon = Icons.Filled.Security,
                             label = "AI Spam & Link Safety Check",
                             onClick = {
-                                viewModel.runSpamCheck(target.text)
+                                viewModel.runSpamCheck(com.example.ai.TextTranslationPair.readableText(target.text))
                                 actionTargetMessage = null
                             }
                         )
@@ -2372,7 +2474,7 @@ fun ChatRoomScreen(
                         label = stringResource(R.string.msg_action_edit),
                         onClick = {
                             editingMessage = target
-                            editingDraft = target.text
+                            editingDraft = com.example.ai.TextTranslationPair.readableText(target.text)
                             actionTargetMessage = null
                         }
                     )
@@ -2574,7 +2676,7 @@ fun ChatRoomScreen(
 
     editHistoryMessage?.let { target ->
         EditHistoryDialog(
-            currentText = target.text,
+            currentText = com.example.ai.TextTranslationPair.readableText(target.text),
             history = foldedGroupState.editHistoryByMessageId[target.id].orEmpty(),
             onDismiss = { editHistoryMessage = null }
         )
@@ -3428,12 +3530,16 @@ private fun MessageBubbleItem(
     onMediaClick: () -> Unit,
     onClick: () -> Unit,
     onSingleTapSeenBy: () -> Unit = {},
+    showTimestampInline: Boolean = false,
     showSeenByInline: Boolean = false,
     memberNamesByUid: Map<String, String> = emptyMap(),
     peerHandlesByUid: Map<String, UserHandle> = emptyMap(),
     myDisplayName: String = "You",
     onLoadChunks: (suspend (ChatMessage, (Int) -> Unit) -> Uri?)? = null,
-    onToggleMyReaction: (String) -> Unit = {}
+    onToggleMyReaction: (String) -> Unit = {},
+    onBubbleBoundsChanged: ((Rect) -> Unit)? = null,
+    revealState: MessageEffectRevealState? = null,
+    isAwaitingEffectReveal: Boolean = false
 ) {
     val colors = LocalBartaColors.current
     val visuals = resolveBubbleVisuals(
@@ -3516,6 +3622,17 @@ private fun MessageBubbleItem(
         horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
     ) {
         Row(
+            modifier = if (revealState != null) {
+                Modifier.graphicsLayer {
+                    val a = revealState.alphaFor(message.id, isAwaitingEffectReveal)
+                    val s = revealState.scaleFor(message.id, isAwaitingEffectReveal)
+                    alpha = a
+                    scaleX = s
+                    scaleY = s
+                }
+            } else {
+                Modifier
+            },
             verticalAlignment = appearance.avatarPosition.toVerticalAlignment(),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -3561,12 +3678,15 @@ private fun MessageBubbleItem(
                 visuals = visuals,
                 modifier = Modifier
                     .widthIn(min = 80.dp, max = bubbleMaxWidth)
+                    .onGloballyPositioned { coords ->
+                        onBubbleBoundsChanged?.invoke(coords.boundsInRoot())
+                    }
                     .combinedClickable(
                         onClick = {
-                            when {
-                                isPhoto || isVideo -> onMediaClick()
-                                isGroupChat -> onSingleTapSeenBy()
-                                else -> onClick()
+                            if (isPhoto || isVideo) {
+                                onMediaClick()
+                            } else {
+                                onSingleTapSeenBy()
                             }
                         },
                         onLongClick = onClick
@@ -3611,7 +3731,7 @@ private fun MessageBubbleItem(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = message.replyToText,
+                                    text = MessageEffectCodec.stripPrefix(message.replyToText),
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -3730,8 +3850,11 @@ private fun MessageBubbleItem(
                         message.text != "🎥 ভিডিও" && message.text != "🎥 Video") ||
                     (isFile && message.text.isNotBlank() && message.text != message.fileName && !message.text.startsWith("📎 "))
                 if (showText) {
+                    val cleanMsgText = remember(message.text) {
+                        MessageEffectCodec.stripPrefix(message.text)
+                    }
                     val trPair = if (!message.deleted) {
-                        remember(message.text) { com.example.ai.TextTranslationPair.decode(message.text) }
+                        remember(cleanMsgText) { com.example.ai.TextTranslationPair.decode(cleanMsgText) }
                     } else null
                     if (trPair != null) {
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -3761,7 +3884,7 @@ private fun MessageBubbleItem(
                         }
                     } else {
                         Text(
-                            text = message.text,
+                            text = cleanMsgText,
                             style = MaterialTheme.typography.bodyLarge.copy(
                                 fontFamily = visuals.fontFamily,
                                 fontSize = androidx.compose.ui.unit.TextUnit(visuals.fontSizeSp, androidx.compose.ui.unit.TextUnitType.Sp),
@@ -3865,6 +3988,24 @@ private fun MessageBubbleItem(
             myDisplayName = myDisplayName,
             onToggleMyReaction = onToggleMyReaction
         )
+
+        AnimatedVisibility(visible = showTimestampInline && !message.deleted) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
+                modifier = Modifier
+                    .padding(top = 3.dp, start = 4.dp, end = 4.dp)
+                    .clickable(onClick = onSingleTapSeenBy)
+                    .testTag("message_full_timestamp_${message.id}")
+            ) {
+                Text(
+                    text = formatMessageFullDateTime(message.createdAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                )
+            }
+        }
 
         AnimatedVisibility(visible = isGroupChat && showSeenByInline) {
             val readers = remember(message.readByUids, message.senderId, currentUserId, memberNamesByUid, peerHandlesByUid) {

@@ -337,4 +337,39 @@ object PipNotificationHelper {
         } catch (_: SecurityException) {
         }
     }
+
+    private const val AUTOMATION_NOTIFICATION_BASE_ID = 9100
+
+    fun showAutomationNotification(
+        context: Context,
+        title: String,
+        body: String
+    ) {
+        val settings = AppSettingsStore.settings.value
+        if (!settings.notificationsEnabled || !hasNotificationPermission(context)) return
+        ensureChannels(context)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val notifId = AUTOMATION_NOTIFICATION_BASE_ID + ((title.hashCode() and 0x7FFFFFFF) % 40)
+        val pending = PendingIntent.getActivity(
+            context,
+            notifId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title.ifBlank { "PipVoice Automation" })
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+        } catch (_: SecurityException) {
+        }
+    }
 }

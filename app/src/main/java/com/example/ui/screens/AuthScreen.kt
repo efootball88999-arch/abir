@@ -96,6 +96,7 @@ private enum class AuthPage {
 private const val AUTH_PREFS = "pipvoice_auth_ui_prefs"
 private const val KEY_REMEMBER_ME = "remember_me"
 private const val KEY_REMEMBERED_ID = "remembered_identifier"
+private const val KEY_REMEMBERED_DIAL_CODE = "remembered_dial_code"
 
 @Composable
 fun AuthScreen(
@@ -123,16 +124,20 @@ fun AuthScreen(
     var forgotEmail by rememberSaveable { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
-        val (savedRemember, savedId) = withContext(Dispatchers.IO) {
+        val (savedRemember, savedId, savedDial) = withContext(Dispatchers.IO) {
             SavedAccountsStore.init(context)
             val prefs = context.applicationContext.getSharedPreferences(AUTH_PREFS, Context.MODE_PRIVATE)
             val rem = prefs.getBoolean(KEY_REMEMBER_ME, true)
             val id = if (rem) prefs.getString(KEY_REMEMBERED_ID, "").orEmpty() else ""
-            rem to id
+            val dial = if (rem) prefs.getString(KEY_REMEMBERED_DIAL_CODE, "").orEmpty() else ""
+            Triple(rem, id, dial)
         }
         rememberMe = savedRemember
         if (loginIdentifier.isEmpty() && savedId.isNotEmpty()) {
             loginIdentifier = savedId
+        }
+        if (savedDial.isNotEmpty() && DIAL_CODES.any { it.code == savedDial }) {
+            loginDialCode = savedDial
         }
     }
 
@@ -252,7 +257,10 @@ fun AuthScreen(
                                         .getSharedPreferences(AUTH_PREFS, Context.MODE_PRIVATE)
                                         .edit()
                                         .putBoolean(KEY_REMEMBER_ME, checked)
-                                    if (!checked) editor.remove(KEY_REMEMBERED_ID)
+                                    if (!checked) {
+                                        editor.remove(KEY_REMEMBERED_ID)
+                                        editor.remove(KEY_REMEMBERED_DIAL_CODE)
+                                    }
                                     editor.apply()
                                 }
                             },
@@ -294,6 +302,7 @@ fun AuthScreen(
                                                         .edit()
                                                         .putBoolean(KEY_REMEMBER_ME, true)
                                                         .putString(KEY_REMEMBERED_ID, savedId)
+                                                        .putString(KEY_REMEMBERED_DIAL_CODE, loginDialCode)
                                                         .apply()
                                                 }
                                             }
@@ -339,6 +348,7 @@ fun AuthScreen(
                                                     .getSharedPreferences(AUTH_PREFS, Context.MODE_PRIVATE)
                                                     .edit()
                                                     .putString(KEY_REMEMBERED_ID, savedId)
+                                                    .putString(KEY_REMEMBERED_DIAL_CODE, dialCode)
                                                     .apply()
                                             }
                                         }

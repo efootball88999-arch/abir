@@ -90,7 +90,8 @@ data class TextTranslationPair(
         }
 
         fun readableText(raw: String): String {
-            val pair = decode(raw) ?: return raw
+            val unwrapped = com.example.effects.MessageEffectCodec.stripPrefix(raw)
+            val pair = decode(unwrapped) ?: return unwrapped
             return pair.translatedText
         }
     }

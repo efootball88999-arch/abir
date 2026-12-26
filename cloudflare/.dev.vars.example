@@ -1,0 +1,10 @@
+# Cloudflare Workers Local Secrets (.dev.vars)
+# NEVER commit real private keys or upload .dev.vars to GitHub!
+# For production deployment, set these using:
+#   npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_EMAIL
+#   npx wrangler secret put FIREBASE_PRIVATE_KEY
+#   npx wrangler secret put ADMIN_DIAGNOSTICS_SECRET
+
+FIREBASE_SERVICE_ACCOUNT_EMAIL=firebase-adminsdk-xxxxx@gen-lang-client-0972558167.iam.gserviceaccount.com
+FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\nREPLACE_WITH_YOUR_SERVICE_ACCOUNT_PRIVATE_KEY\n-----END PRIVATE KEY-----\n"
+ADMIN_DIAGNOSTICS_SECRET=replace-with-a-long-random-secret

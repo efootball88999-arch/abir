@@ -97,6 +97,7 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.auth.signOutUser
+import com.example.model.BlockedUserRecord
 import com.example.model.CallKind
 import com.example.model.CallSession
 import com.example.model.CallStatus
@@ -108,9 +109,13 @@ import com.example.model.UserHandle
 import com.example.model.UserProfile
 import com.example.settings.ChatAlertAnimationStore
 import com.example.settings.ChatCardAnimationMode
+import com.example.settings.ChatUnreadFlagStore
 import com.example.ui.components.AddContactDialog
 import com.example.ui.components.BartaAvatar
+import com.example.ui.components.ChatHeadController
+import com.example.ui.components.ChatListContextBottomSheet
 import com.example.ui.components.CreateGroupBottomSheet
+import com.example.ui.components.FloatingChatHead
 import com.example.ui.components.NewChatBottomSheet
 import com.example.ui.components.LiquidGlass
 import com.example.ui.components.PipBlue
@@ -145,7 +150,13 @@ fun HomeTabsScreen(
     onOpenProfile: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenChatAppearance: () -> Unit = {},
-    onOpenAccountSwitcher: () -> Unit = {}
+    onOpenAccountSwitcher: () -> Unit = {},
+    blockedUsers: List<BlockedUserRecord> = emptyList(),
+    onToggleArchiveChat: (Chat) -> Unit = {},
+    onToggleMuteChat: (Chat) -> Unit = {},
+    onRestrictPeer: (targetUid: String, displayName: String, handle: String, colorHex: String) -> Unit = { _, _, _, _ -> },
+    onBlockPeer: (targetUid: String, displayName: String, handle: String, colorHex: String) -> Unit = { _, _, _, _ -> },
+    onUnblockPeer: (targetUid: String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -154,6 +165,7 @@ fun HomeTabsScreen(
     val isDark = bartaColors.isDark
 
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
+    val allChatsRawState by viewModel.allChatsState.collectAsStateWithLifecycle()
     val chatsState by viewModel.filteredChatsState.collectAsStateWithLifecycle()
     val contactsState by viewModel.contactsState.collectAsStateWithLifecycle()
     val callsState by viewModel.callsState.collectAsStateWithLifecycle()
@@ -164,6 +176,10 @@ fun HomeTabsScreen(
     val starredMessages by viewModel.starredMessages.collectAsStateWithLifecycle()
     val peerHandlesByUid by viewModel.peerHandlesByUid.collectAsStateWithLifecycle()
     val unreadCountsByChatId by viewModel.unreadCountsByChatId.collectAsStateWithLifecycle()
+    val manualUnreadIds by ChatUnreadFlagStore.unreadIds.collectAsStateWithLifecycle()
+    LaunchedEffect(currentUserId) {
+        ChatUnreadFlagStore.load(context, currentUserId)
+    }
     var presenceNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     val handlePullRefresh: () -> Unit = {
         viewModel.refreshAll {
@@ -183,9 +199,15 @@ fun HomeTabsScreen(
     var showCallsSubScreen by rememberSaveable { mutableStateOf(false) }
     var showNewChatSheet by remember { mutableStateOf(false) }
     var showCreateGroupSheet by remember { mutableStateOf(false) }
+    var preselectedGroupPeer by remember { mutableStateOf<Contact?>(null) }
     var showAddContactDialog by remember { mutableStateOf(false) }
     var showStarredSheet by remember { mutableStateOf(false) }
     var chatContextTarget by remember { mutableStateOf<Chat?>(null) }
+    var deleteConfirmTarget by remember { mutableStateOf<Chat?>(null) }
+    var blockConfirmTarget by remember { mutableStateOf<Pair<Chat, String>?>(null) }
+    val archivedCount = remember(allChatsRawState, currentUserId) {
+        (allChatsRawState as? UiState.Success)?.data?.count { it.isArchivedBy(currentUserId) } ?: 0
+    }
 
     val selfTitle = stringResource(R.string.chat_self_title)
     val handleCopiedText = stringResource(R.string.handle_copied_toast)
@@ -278,6 +300,8 @@ fun HomeTabsScreen(
                                 chatsState = chatsState,
                                 peerHandlesByUid = peerHandlesByUid,
                                 unreadCountsByChatId = unreadCountsByChatId,
+                                manualUnreadIds = manualUnreadIds,
+                                archivedCount = archivedCount,
                                 nowMillis = presenceNowMs,
                                 searchQuery = searchQuery,
                                 onSearchChange = viewModel::updateSearchQuery,
@@ -287,7 +311,10 @@ fun HomeTabsScreen(
                                 isRefreshing = isRefreshing,
                                 onRefresh = handlePullRefresh,
                                 onAiClick = { showNewChatSheet = true },
-                                onOpenChat = onOpenChat,
+                                onOpenChat = { chatId ->
+                                    ChatUnreadFlagStore.clearUnread(context, currentUserId, chatId)
+                                    onOpenChat(chatId)
+                                },
                                 onLongPressChat = { chatContextTarget = it }
                             )
                             selectedTab == 1 -> ContactsTabContent(
@@ -371,11 +398,27 @@ fun HomeTabsScreen(
     }
 
     if (showCreateGroupSheet) {
+        val mergedContacts = remember(contactsList, preselectedGroupPeer) {
+            val extra = preselectedGroupPeer
+            if (extra != null && contactsList.none { it.contactUid == extra.contactUid }) {
+                listOf(extra) + contactsList
+            } else {
+                contactsList
+            }
+        }
         CreateGroupBottomSheet(
-            contacts = contactsList,
+            contacts = mergedContacts,
             isBusy = isBusy,
-            onDismiss = { showCreateGroupSheet = false },
-            onCreateGroup = viewModel::createGroupChat
+            initialSelectedUids = preselectedGroupPeer?.let { listOf(it.contactUid) }.orEmpty(),
+            onDismiss = {
+                showCreateGroupSheet = false
+                preselectedGroupPeer = null
+            },
+            onCreateGroup = { title, selected ->
+                showCreateGroupSheet = false
+                preselectedGroupPeer = null
+                viewModel.createGroupChat(title, selected)
+            }
         )
     }
 
@@ -396,57 +439,169 @@ fun HomeTabsScreen(
     }
 
     chatContextTarget?.let { targetChat ->
-        val pinned = targetChat.isPinnedBy(currentUserId)
-        LiquidGlassDialog(
-            onDismissRequest = { chatContextTarget = null },
-            title = {
-                Text(
-                    text = targetChat.displayTitle(currentUserId, selfTitle),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontWeight = FontWeight.Bold
-                )
+        val peerUid = targetChat.peerUidFor(currentUserId)
+        val peerHandle = peerUid?.let { peerHandlesByUid[it] }
+        val targetTitle = targetChat.displayTitle(currentUserId, selfTitle)
+        val isDirect = targetChat.kind() == ChatKind.DIRECT && !peerUid.isNullOrBlank()
+        val isSelf = targetChat.kind() == ChatKind.SELF
+        val isPinned = targetChat.isPinnedBy(currentUserId)
+        val isArchived = targetChat.isArchivedBy(currentUserId)
+        val isMuted = targetChat.isMutedBy(currentUserId)
+        val isMarkedUnread = targetChat.id in manualUnreadIds
+        val existingBlockRecord = peerUid?.let { uid -> blockedUsers.firstOrNull { it.blockedUid == uid } }
+        val isRestricted = existingBlockRecord?.restricted == true
+        val isBlocked = existingBlockRecord != null && !existingBlockRecord.restricted
+
+        ChatListContextBottomSheet(
+            chatTitle = targetTitle,
+            isDirectChat = isDirect,
+            isSelfChat = isSelf,
+            isPinned = isPinned,
+            isArchived = isArchived,
+            isMuted = isMuted,
+            isMarkedUnread = isMarkedUnread,
+            isRestricted = isRestricted,
+            isBlocked = isBlocked,
+            onDismiss = { chatContextTarget = null },
+            onPin = {
+                viewModel.togglePinChat(targetChat)
+                scope.launch {
+                    snackbarHostState.showSnackbar(if (isPinned) "Chat unpinned" else "Chat pinned")
+                }
             },
-            text = {
-                Column {
-                    TextButton(
-                        onClick = {
-                            viewModel.togglePinChat(targetChat)
-                            chatContextTarget = null
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Filled.PushPin, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            if (pinned) stringResource(R.string.chat_unpin_action)
-                            else stringResource(R.string.chat_pin_action)
+            onArchive = {
+                onToggleArchiveChat(targetChat)
+                scope.launch {
+                    snackbarHostState.showSnackbar(if (isArchived) "Chat unarchived" else "Chat archived")
+                }
+            },
+            onMute = {
+                onToggleMuteChat(targetChat)
+                scope.launch {
+                    snackbarHostState.showSnackbar(if (isMuted) "Notifications unmuted" else "Notifications muted")
+                }
+            },
+            onCreateGroupWithPeer = {
+                if (peerUid != null) {
+                    val existing = contactsList.firstOrNull { it.contactUid == peerUid }
+                    preselectedGroupPeer = existing ?: Contact(
+                        id = peerUid,
+                        ownerId = currentUserId,
+                        contactUid = peerUid,
+                        contactHandle = peerHandle?.handle.orEmpty(),
+                        displayName = targetTitle,
+                        about = peerHandle?.about.orEmpty(),
+                        avatarColorHex = targetChat.displayColorHex(currentUserId)
+                    )
+                    showCreateGroupSheet = true
+                }
+            },
+            onOpenChatHead = {
+                val isContact = peerUid != null && peerUid in peerHandlesByUid
+                ChatHeadController.open(
+                    FloatingChatHead(
+                        chatId = targetChat.id,
+                        title = targetTitle,
+                        avatarColorHex = targetChat.displayColorHex(currentUserId),
+                        avatarPhotoBase64 = peerHandle?.visiblePhotoBase64(isContact).orEmpty(),
+                        chatKind = targetChat.kind(),
+                        preview = targetChat.lastMessageText
+                    )
+                )
+                scope.launch {
+                    snackbarHostState.showSnackbar("Chat head opened for $targetTitle")
+                }
+            },
+            onToggleUnread = {
+                val nowUnread = ChatUnreadFlagStore.toggleUnread(context, currentUserId, targetChat.id)
+                scope.launch {
+                    snackbarHostState.showSnackbar(if (nowUnread) "Marked as unread" else "Marked as read")
+                }
+            },
+            onRestrict = {
+                if (peerUid != null) {
+                    if (isRestricted) {
+                        onUnblockPeer(peerUid)
+                        scope.launch { snackbarHostState.showSnackbar("$targetTitle unrestricted") }
+                    } else {
+                        onRestrictPeer(
+                            peerUid,
+                            targetTitle,
+                            peerHandle?.handle.orEmpty(),
+                            targetChat.displayColorHex(currentUserId)
                         )
-                    }
-                    if (targetChat.createdBy == currentUserId && targetChat.kind() != ChatKind.SELF) {
-                        TextButton(
-                            onClick = {
-                                viewModel.deleteChat(targetChat.id)
-                                chatContextTarget = null
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(
-                                Icons.Filled.Delete,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.chat_delete_action),
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
+                        if (!isMuted) onToggleMuteChat(targetChat)
+                        scope.launch { snackbarHostState.showSnackbar("$targetTitle restricted & muted") }
                     }
                 }
             },
+            onBlock = {
+                if (peerUid != null) {
+                    if (isBlocked) {
+                        onUnblockPeer(peerUid)
+                        scope.launch { snackbarHostState.showSnackbar("$targetTitle unblocked") }
+                    } else {
+                        blockConfirmTarget = targetChat to peerUid
+                    }
+                }
+            },
+            onDelete = {
+                deleteConfirmTarget = targetChat
+            }
+        )
+    }
+
+    deleteConfirmTarget?.let { target ->
+        val name = target.displayTitle(currentUserId, selfTitle)
+        LiquidGlassDialog(
+            onDismissRequest = { deleteConfirmTarget = null },
+            title = { Text("Delete chat?", fontWeight = FontWeight.Bold) },
+            text = { Text("Remove \"$name\" from your chats? This action cannot be undone.") },
             confirmButton = {
-                TextButton(onClick = { chatContextTarget = null }) {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteChat(target.id)
+                        ChatHeadController.close(target.id)
+                        ChatUnreadFlagStore.clearUnread(context, currentUserId, target.id)
+                        deleteConfirmTarget = null
+                    }
+                ) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteConfirmTarget = null }) {
+                    Text(stringResource(R.string.cancel_button))
+                }
+            }
+        )
+    }
+
+    blockConfirmTarget?.let { (target, peerUid) ->
+        val name = target.displayTitle(currentUserId, selfTitle)
+        val peerHandle = peerHandlesByUid[peerUid]
+        LiquidGlassDialog(
+            onDismissRequest = { blockConfirmTarget = null },
+            title = { Text("Block $name?", fontWeight = FontWeight.Bold) },
+            text = { Text("Blocked users can't message or call you. You can unblock them anytime in Privacy & Security.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onBlockPeer(
+                            peerUid,
+                            name,
+                            peerHandle?.handle.orEmpty(),
+                            target.displayColorHex(currentUserId)
+                        )
+                        blockConfirmTarget = null
+                        scope.launch { snackbarHostState.showSnackbar("$name blocked") }
+                    }
+                ) {
+                    Text("Block", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { blockConfirmTarget = null }) {
                     Text(stringResource(R.string.cancel_button))
                 }
             }
@@ -555,6 +710,8 @@ private fun ChatsTabContent(
     chatsState: UiState<List<Chat>>,
     peerHandlesByUid: Map<String, UserHandle>,
     unreadCountsByChatId: Map<String, Int>,
+    manualUnreadIds: Set<String> = emptySet(),
+    archivedCount: Int = 0,
     nowMillis: Long,
     searchQuery: String,
     onSearchChange: (String) -> Unit,
@@ -652,11 +809,14 @@ private fun ChatsTabContent(
                 contentPadding = PaddingValues(horizontal = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val filters = listOf(
-                    ChatFilter.ALL to "All",
-                    ChatFilter.PINNED to "Pinned",
-                    ChatFilter.GROUPS to "Groups"
-                )
+                val filters = buildList {
+                    add(ChatFilter.ALL to "All")
+                    add(ChatFilter.PINNED to "Pinned")
+                    add(ChatFilter.GROUPS to "Groups")
+                    if (archivedCount > 0 || chatFilter == ChatFilter.ARCHIVED) {
+                        add(ChatFilter.ARCHIVED to if (archivedCount > 0) "Archived ($archivedCount)" else "Archived")
+                    }
+                }
                 items(filters, key = { it.first.name }) { (filter, label) ->
                     val selected = chatFilter == filter
                     Surface(
@@ -774,6 +934,8 @@ private fun ChatsTabContent(
                             ChatCardAnimationMode.FIXED_DURATION -> timedActive
                         }
 
+                        val isMarkedUnread = chat.id in manualUnreadIds
+                        val isMutedChat = chat.isMutedBy(currentUserId)
                         PipFloatingChatCard(
                             title = title,
                             preview = preview,
@@ -784,10 +946,12 @@ private fun ChatsTabContent(
                             isOnline = peerHandle?.isOnlineNow(nowMillis, isContact = peerUid != null && peerUid in peerHandlesByUid) == true,
                             isHighlighted = isHighlighted,
                             isPinned = chat.isPinnedBy(currentUserId),
+                            isMuted = isMutedChat,
+                            isMarkedUnread = isMarkedUnread,
                             isTyping = isPeerTyping,
                             isSentByMe = isSentByMe,
                             unreadCount = unreadCount,
-                            isAlertAnimating = shouldAnimateCard,
+                            isAlertAnimating = shouldAnimateCard && !isMutedChat,
                             alertConfig = alertConfig,
                             isDark = isDark,
                             onClick = {

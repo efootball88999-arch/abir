@@ -340,6 +340,131 @@ service cloud.firestore {
                                  incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
         allow delete: if isOwner(userId) && isValidId(blockedUid);
       }
+
+      // 1e. Scheduled Auto Messages (Owner-isolated, read/managed by owner & server Admin SDK)
+      match /scheduledMessages/{scheduleId} {
+        allow get: if isOwner(userId) && isValidId(scheduleId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(scheduleId) &&
+                         incoming().ownerId == userId &&
+                         incoming().uniqueMessageId is string && incoming().uniqueMessageId.size() >= 4 && incoming().uniqueMessageId.size() <= 80 &&
+                         incoming().targetChatIds is list && incoming().targetChatIds.size() >= 1 && incoming().targetChatIds.size() <= 20 &&
+                         incoming().targetChatTitles is list && incoming().targetChatTitles.size() >= 1 && incoming().targetChatTitles.size() <= 20 &&
+                         incoming().text is string && incoming().text.size() <= 2000 &&
+                         incoming().messageType in ['text', 'image', 'video', 'file', 'document'] &&
+                         (!('mediaBase64' in incoming()) || (incoming().mediaBase64 is string && incoming().mediaBase64.size() <= 650000)) &&
+                         (!('thumbBase64' in incoming()) || (incoming().thumbBase64 is string && incoming().thumbBase64.size() <= 140000)) &&
+                         (!('mediaMimeType' in incoming()) || (incoming().mediaMimeType is string && incoming().mediaMimeType.size() <= 128)) &&
+                         (!('fileName' in incoming()) || (incoming().fileName is string && incoming().fileName.size() <= 240)) &&
+                         (!('fileSizeBytes' in incoming()) || (incoming().fileSizeBytes is int && incoming().fileSizeBytes >= 0 && incoming().fileSizeBytes <= 104857600)) &&
+                         (!('localMediaUri' in incoming()) || (incoming().localMediaUri is string && incoming().localMediaUri.size() <= 500)) &&
+                         incoming().scheduledAtMs is int && incoming().scheduledAtMs >= 0 &&
+                         incoming().timeZoneId is string && incoming().timeZoneId.size() >= 1 && incoming().timeZoneId.size() <= 64 &&
+                         incoming().recurrence in ['once', 'daily', 'weekly', 'monthly', 'custom'] &&
+                         incoming().customIntervalHours is int && incoming().customIntervalHours >= 0 && incoming().customIntervalHours <= 8760 &&
+                         incoming().status in ['pending', 'sending', 'sent', 'failed', 'paused'] &&
+                         incoming().retryCount is int && incoming().retryCount >= 0 && incoming().retryCount <= 20 &&
+                         incoming().maxRetries is int && incoming().maxRetries >= 1 && incoming().maxRetries <= 10 &&
+                         incoming().sentCount is int && incoming().sentCount >= 0 && incoming().sentCount <= 1000000 &&
+                         incoming().lastSentAtMs is int && incoming().lastSentAtMs >= 0 &&
+                         incoming().lastError is string && incoming().lastError.size() <= 500 &&
+                         incoming().createdByName is string && incoming().createdByName.size() <= 60 &&
+                         incoming().secretChatAllowed is bool &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+        allow update: if isOwner(userId) &&
+                         isValidId(scheduleId) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().uniqueMessageId is string && incoming().uniqueMessageId.size() >= 4 && incoming().uniqueMessageId.size() <= 80 &&
+                         incoming().targetChatIds is list && incoming().targetChatIds.size() >= 1 && incoming().targetChatIds.size() <= 20 &&
+                         incoming().targetChatTitles is list && incoming().targetChatTitles.size() >= 1 && incoming().targetChatTitles.size() <= 20 &&
+                         incoming().text is string && incoming().text.size() <= 2000 &&
+                         incoming().messageType in ['text', 'image', 'video', 'file', 'document'] &&
+                         (!('mediaBase64' in incoming()) || (incoming().mediaBase64 is string && incoming().mediaBase64.size() <= 650000)) &&
+                         (!('thumbBase64' in incoming()) || (incoming().thumbBase64 is string && incoming().thumbBase64.size() <= 140000)) &&
+                         (!('mediaMimeType' in incoming()) || (incoming().mediaMimeType is string && incoming().mediaMimeType.size() <= 128)) &&
+                         (!('fileName' in incoming()) || (incoming().fileName is string && incoming().fileName.size() <= 240)) &&
+                         (!('fileSizeBytes' in incoming()) || (incoming().fileSizeBytes is int && incoming().fileSizeBytes >= 0 && incoming().fileSizeBytes <= 104857600)) &&
+                         (!('localMediaUri' in incoming()) || (incoming().localMediaUri is string && incoming().localMediaUri.size() <= 500)) &&
+                         incoming().scheduledAtMs is int && incoming().scheduledAtMs >= 0 &&
+                         incoming().timeZoneId is string && incoming().timeZoneId.size() >= 1 && incoming().timeZoneId.size() <= 64 &&
+                         incoming().recurrence in ['once', 'daily', 'weekly', 'monthly', 'custom'] &&
+                         incoming().customIntervalHours is int && incoming().customIntervalHours >= 0 && incoming().customIntervalHours <= 8760 &&
+                         incoming().status in ['pending', 'sending', 'sent', 'failed', 'paused'] &&
+                         incoming().retryCount is int && incoming().retryCount >= 0 && incoming().retryCount <= 20 &&
+                         incoming().maxRetries is int && incoming().maxRetries >= 1 && incoming().maxRetries <= 10 &&
+                         incoming().sentCount is int && incoming().sentCount >= 0 && incoming().sentCount <= 1000000 &&
+                         incoming().lastSentAtMs is int && incoming().lastSentAtMs >= 0 &&
+                         incoming().lastError is string && incoming().lastError.size() <= 500 &&
+                         incoming().createdByName is string && incoming().createdByName.size() <= 60 &&
+                         incoming().secretChatAllowed is bool &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+        allow delete: if isOwner(userId) && isValidId(scheduleId);
+      }
+
+      // 1f. Smart Auto Reply Rules (Owner-isolated)
+      match /autoReplyRules/{ruleId} {
+        allow get: if isOwner(userId) && isValidId(ruleId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(ruleId) &&
+                         incoming().ownerId == userId &&
+                         incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 80 &&
+                         incoming().triggers is list && incoming().triggers.size() >= 1 && incoming().triggers.size() <= 40 &&
+                         incoming().replyText is string && incoming().replyText.size() >= 1 && incoming().replyText.size() <= 1500 &&
+                         incoming().matchMode in ['exact', 'keyword', 'smart_ai'] &&
+                         incoming().priority is int && incoming().priority >= 1 && incoming().priority <= 100 &&
+                         incoming().enabled is bool &&
+                         incoming().cooldownSeconds is int && incoming().cooldownSeconds >= 0 && incoming().cooldownSeconds <= 86400 &&
+                         incoming().targetChatIds is list && incoming().targetChatIds.size() <= 40 &&
+                         incoming().scope in ['everyone', 'contacts_only', 'selected_chats'] &&
+                         incoming().hitCount is int && incoming().hitCount >= 0 && incoming().hitCount <= 10000000 &&
+                         incoming().lastTriggeredAtMs is int && incoming().lastTriggeredAtMs >= 0 &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+        allow update: if isOwner(userId) &&
+                         isValidId(ruleId) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 80 &&
+                         incoming().triggers is list && incoming().triggers.size() >= 1 && incoming().triggers.size() <= 40 &&
+                         incoming().replyText is string && incoming().replyText.size() >= 1 && incoming().replyText.size() <= 1500 &&
+                         incoming().matchMode in ['exact', 'keyword', 'smart_ai'] &&
+                         incoming().priority is int && incoming().priority >= 1 && incoming().priority <= 100 &&
+                         incoming().enabled is bool &&
+                         incoming().cooldownSeconds is int && incoming().cooldownSeconds >= 0 && incoming().cooldownSeconds <= 86400 &&
+                         incoming().targetChatIds is list && incoming().targetChatIds.size() <= 40 &&
+                         incoming().scope in ['everyone', 'contacts_only', 'selected_chats'] &&
+                         incoming().hitCount is int && incoming().hitCount >= 0 && incoming().hitCount <= 10000000 &&
+                         incoming().lastTriggeredAtMs is int && incoming().lastTriggeredAtMs >= 0 &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+        allow delete: if isOwner(userId) && isValidId(ruleId);
+      }
+
+      // 1g. Smart Auto Reply History Log (Owner-isolated)
+      match /autoReplyHistory/{historyId} {
+        allow get: if isOwner(userId) && isValidId(historyId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(historyId) &&
+                         incoming().ownerId == userId &&
+                         incoming().chatId is string && incoming().chatId.size() >= 1 && incoming().chatId.size() <= 128 &&
+                         incoming().chatTitle is string && incoming().chatTitle.size() <= 80 &&
+                         incoming().senderId is string && incoming().senderId.size() <= 128 &&
+                         incoming().senderName is string && incoming().senderName.size() <= 60 &&
+                         incoming().incomingText is string && incoming().incomingText.size() <= 2000 &&
+                         incoming().incomingMessageId is string && incoming().incomingMessageId.size() <= 128 &&
+                         incoming().matchedRuleId is string && incoming().matchedRuleId.size() <= 128 &&
+                         incoming().matchedRuleTitle is string && incoming().matchedRuleTitle.size() <= 80 &&
+                         incoming().matchMethod is string && incoming().matchMethod.size() <= 40 &&
+                         incoming().sentReplyText is string && incoming().sentReplyText.size() <= 1500 &&
+                         incoming().status in ['sent', 'skipped_cooldown', 'failed'] &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(historyId);
+      }
     }
 
     // 1e. User Reports (create-only by authenticated reporter, readable only by reporter)

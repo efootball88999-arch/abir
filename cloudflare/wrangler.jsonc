@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pipchat-automation-worker",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-10-01",
+  "observability": {
+    "enabled": true
+  },
+  "triggers": {
+    "crons": ["* * * * *"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "pipchat_automation_db",
+      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "FIREBASE_PROJECT_ID": "gen-lang-client-0972558167",
+    "FIRESTORE_DATABASE_ID": "ai-studio-android-barta-6ec07451-c1e2-4079-973a-d15c5b0613d2",
+    "DEFAULT_TIMEZONE": "Asia/Dhaka",
+    "ALLOWED_ORIGINS": "",
+    "MAX_DUE_PER_CRON": "20",
+    "MAX_AUTO_REPLY_USERS_PER_CRON": "15",
+    "RATE_LIMIT_PER_MINUTE": "60"
+  }
+}

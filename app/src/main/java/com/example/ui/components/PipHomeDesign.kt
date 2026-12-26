@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -342,6 +343,8 @@ fun PipFloatingChatCard(
     isOnline: Boolean,
     isHighlighted: Boolean,
     isPinned: Boolean,
+    isMuted: Boolean = false,
+    isMarkedUnread: Boolean = false,
     isTyping: Boolean,
     isSentByMe: Boolean,
     unreadCount: Int = 0,
@@ -352,7 +355,7 @@ fun PipFloatingChatCard(
     onLongClick: () -> Unit,
     testTag: String
 ) {
-    val hasUnreadBadge = unreadCount > 0
+    val hasUnreadBadge = unreadCount > 0 || isMarkedUnread
     val titleColor = if (isDark) LiquidGlass.DarkInk else PipInk
     val subColor = when {
         isTyping -> LiquidGlass.Violet
@@ -575,6 +578,15 @@ fun PipFloatingChatCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    if (isMuted) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.Filled.NotificationsOff,
+                            contentDescription = "Muted",
+                            tint = if (isDark) LiquidGlass.DarkMuted else PipMuted,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                     if (isPinned) {
                         Spacer(modifier = Modifier.width(4.dp))
                         Icon(
@@ -609,27 +621,46 @@ fun PipFloatingChatCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     when {
                         hasUnreadBadge -> {
-                            val badgeLabel = if (unreadCount > 99) "99+" else unreadCount.toString()
-                            Box(
-                                modifier = Modifier
-                                    .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
-                                    .shadow(4.dp, CircleShape, spotColor = LiquidGlass.Violet.copy(alpha = 0.5f))
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(LiquidGlass.VioletSoft, LiquidGlass.Violet)
+                            val badgeLabel = when {
+                                unreadCount > 99 -> "99+"
+                                unreadCount > 0 -> unreadCount.toString()
+                                else -> ""
+                            }
+                            if (badgeLabel.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
+                                        .shadow(4.dp, CircleShape, spotColor = LiquidGlass.Violet.copy(alpha = 0.5f))
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(LiquidGlass.VioletSoft, LiquidGlass.Violet)
+                                            )
                                         )
+                                        .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                                        .padding(horizontal = if (badgeLabel.length > 1) 6.dp else 0.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = badgeLabel,
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
                                     )
-                                    .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
-                                    .padding(horizontal = if (badgeLabel.length > 1) 6.dp else 0.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = badgeLabel,
-                                    color = Color.White,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(13.dp)
+                                        .shadow(4.dp, CircleShape, spotColor = LiquidGlass.Violet.copy(alpha = 0.5f))
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(LiquidGlass.VioletSoft, LiquidGlass.Violet)
+                                            )
+                                        )
+                                        .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
                                 )
                             }
                         }

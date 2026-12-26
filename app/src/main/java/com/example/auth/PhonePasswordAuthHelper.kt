@@ -26,17 +26,40 @@ object PhonePasswordAuthHelper {
     fun isSyntheticPhoneEmail(email: String?): Boolean =
         email?.endsWith(SYNTHETIC_PHONE_DOMAIN, ignoreCase = true) == true
 
+    private fun stripInvisibleChars(input: String): String =
+        input.replace(Regex("[\\u200B\\u200C\\u200D\\uFEFF]"), "").trim()
+
+    private fun extractAsciiDigits(raw: String): String = buildString(raw.length) {
+        for (ch in raw) {
+            if (ch in '0'..'9') {
+                append(ch)
+            } else if (Character.isDigit(ch)) {
+                val numeric = Character.getNumericValue(ch)
+                if (numeric in 0..9) append(('0' + numeric))
+            }
+        }
+    }
+
     /**
      * Normalizes a mobile number + country dial code to a consistent E.164-like digits key.
+     * Handles Unicode digits (e.g. Bengali), '+' and '00' international prefixes, and trunk '0'.
      * Example: ("+880", "01712-345678") -> "8801712345678"
      */
     fun normalizePhoneDigits(countryCode: String, rawPhone: String): String {
-        val ccDigits = countryCode.filter { it.isDigit() }
-        var localDigits = rawPhone.trim().filter { it.isDigit() }
-        if (rawPhone.trim().startsWith("+")) {
+        val cleaned = stripInvisibleChars(rawPhone)
+        val ccDigits = extractAsciiDigits(countryCode)
+        var localDigits = extractAsciiDigits(cleaned)
+        if (cleaned.startsWith("+") || localDigits.startsWith("00")) {
+            if (!cleaned.startsWith("+") && localDigits.startsWith("00")) {
+                localDigits = localDigits.drop(2)
+            }
+            // Also remove accidental trunk '0' right after known common dial codes (e.g. +880 017... -> 88017...)
+            if (ccDigits.isNotEmpty() && localDigits.startsWith("${ccDigits}0") && localDigits.length >= ccDigits.length + 10) {
+                return ccDigits + localDigits.drop(ccDigits.length + 1)
+            }
             return localDigits
         }
-        // Strip leading trunk '0' when combining with common dial codes (e.g. BD +880 017... -> 88017...)
+        // Strip leading trunk '0' when combining with dial codes (e.g. BD +880 017... -> 88017...)
         if (localDigits.startsWith("0") && ccDigits.isNotEmpty() && localDigits.length >= 10) {
             localDigits = localDigits.drop(1)
         }
@@ -48,13 +71,42 @@ object PhonePasswordAuthHelper {
     }
 
     fun resolveAuthEmail(countryCode: String, identifier: String): String {
-        val trimmed = identifier.trim()
+        val trimmed = stripInvisibleChars(identifier)
         return if (trimmed.contains("@")) {
-            trimmed.lowercase()
+            trimmed.replace(Regex("\\s+"), "").lowercase()
         } else {
             val digits = normalizePhoneDigits(countryCode, trimmed)
             "$digits$SYNTHETIC_PHONE_DOMAIN"
         }
+    }
+
+    private fun resolveSignInCandidates(countryCode: String, identifier: String): List<String> {
+        val trimmed = stripInvisibleChars(identifier)
+        if (trimmed.contains("@")) {
+            return listOf(trimmed.replace(Regex("\\s+"), "").lowercase())
+        }
+        val candidates = LinkedHashSet<String>()
+        val primaryDigits = normalizePhoneDigits(countryCode, trimmed)
+        if (primaryDigits.isNotEmpty()) {
+            candidates.add("$primaryDigits$SYNTHETIC_PHONE_DOMAIN")
+        }
+        val rawDigits = extractAsciiDigits(trimmed)
+        if (rawDigits.isNotEmpty() && rawDigits != primaryDigits) {
+            // Handle accounts created with raw international format (e.g. +880017... or 88017...)
+            if (trimmed.startsWith("+") && rawDigits.length >= 11) {
+                candidates.add("$rawDigits$SYNTHETIC_PHONE_DOMAIN")
+                // Common trunk-0 variant after 3-digit dial code like +880017... -> 88017...
+                if (rawDigits.startsWith("8800") && rawDigits.length >= 13) {
+                    candidates.add("880${rawDigits.drop(4)}$SYNTHETIC_PHONE_DOMAIN")
+                }
+            } else if (rawDigits.startsWith("0") && rawDigits.length >= 10 && countryCode.isNotBlank()) {
+                val ccDigits = extractAsciiDigits(countryCode)
+                if (ccDigits.isNotEmpty()) {
+                    candidates.add("$ccDigits$rawDigits$SYNTHETIC_PHONE_DOMAIN")
+                }
+            }
+        }
+        return candidates.toList().take(2)
     }
 
     suspend fun signInWithIdentifier(
@@ -62,15 +114,54 @@ object PhonePasswordAuthHelper {
         identifier: String,
         password: String
     ): Result<Unit> {
-        val authEmail = resolveAuthEmail(countryCode, identifier)
-        return try {
-            Firebase.auth.signInWithEmailAndPassword(authEmail, password).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(IllegalStateException(mapAuthError(e)))
+        val cleanedId = stripInvisibleChars(identifier)
+        if (cleanedId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Please enter your email or mobile number."))
         }
+        val isEmail = cleanedId.contains("@")
+        if (isEmail) {
+            val emailCandidate = cleanedId.replace(Regex("\\s+"), "").lowercase()
+            if (!android.util.Patterns.EMAIL_ADDRESS.matcher(emailCandidate).matches()) {
+                return Result.failure(IllegalArgumentException("Please enter a valid email address."))
+            }
+        } else {
+            val digits = extractAsciiDigits(cleanedId)
+            if (digits.length < 7) {
+                return Result.failure(IllegalArgumentException("Please enter a valid mobile number."))
+            }
+        }
+        if (password.isBlank()) {
+            return Result.failure(IllegalArgumentException("Please enter your password."))
+        }
+
+        val candidates = resolveSignInCandidates(countryCode, cleanedId)
+        if (candidates.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Please enter a valid email or mobile number."))
+        }
+
+        var lastError: Exception? = null
+        for (authEmail in candidates) {
+            try {
+                Firebase.auth.signInWithEmailAndPassword(authEmail, password).await()
+                return Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: FirebaseAuthInvalidCredentialsException) {
+                lastError = e
+                // Continue only if there is a phone-normalization fallback candidate
+                if (isEmail) break
+            } catch (e: FirebaseAuthInvalidUserException) {
+                lastError = e
+                if (isEmail) break
+            } catch (e: Exception) {
+                return Result.failure(IllegalStateException(mapAuthError(e)))
+            }
+        }
+        return Result.failure(
+            IllegalStateException(
+                mapAuthError(lastError ?: IllegalStateException("Authentication failed. Please try again."))
+            )
+        )
     }
 
     suspend fun createAccountWithPhone(
@@ -107,12 +198,13 @@ object PhonePasswordAuthHelper {
         password: String
     ): Result<Unit> {
         val trimmedName = fullName.trim().take(60)
-        val trimmedId = identifier.trim()
+        val trimmedId = stripInvisibleChars(identifier)
         val isEmail = trimmedId.contains("@")
-        if (isEmail && !android.util.Patterns.EMAIL_ADDRESS.matcher(trimmedId).matches()) {
+        val cleanEmail = if (isEmail) trimmedId.replace(Regex("\\s+"), "").lowercase() else ""
+        if (isEmail && !android.util.Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
             return Result.failure(IllegalArgumentException("Please enter a valid email address."))
         }
-        val cleanDigits = if (isEmail) "" else trimmedId.filter { it.isDigit() }
+        val cleanDigits = if (isEmail) "" else extractAsciiDigits(trimmedId)
         if (!isEmail && cleanDigits.length < 7) {
             return Result.failure(IllegalArgumentException("Please enter a valid email address or mobile number."))
         }
@@ -132,7 +224,7 @@ object PhonePasswordAuthHelper {
             requestedHandle = handleBase,
             countryCode = countryCode,
             phoneNumber = cleanDigits,
-            emailHint = if (isEmail) trimmedId.lowercase() else "",
+            emailHint = cleanEmail,
             dateOfBirth = "",
             gender = "",
             about = "",
@@ -140,7 +232,7 @@ object PhonePasswordAuthHelper {
             acceptedTerms = true
         )
 
-        val authEmail = resolveAuthEmail(countryCode, trimmedId)
+        val authEmail = resolveAuthEmail(countryCode, if (isEmail) cleanEmail else trimmedId)
         return try {
             PendingRegistrationStore.save(draft)
             val result = Firebase.auth.createUserWithEmailAndPassword(authEmail, password).await()
@@ -164,7 +256,7 @@ object PhonePasswordAuthHelper {
     }
 
     suspend fun sendPasswordReset(email: String): Result<Unit> {
-        val clean = email.trim().lowercase()
+        val clean = stripInvisibleChars(email).replace(Regex("\\s+"), "").lowercase()
         if (!android.util.Patterns.EMAIL_ADDRESS.matcher(clean).matches()) {
             return Result.failure(IllegalArgumentException("Please enter a valid email address."))
         }
@@ -186,10 +278,12 @@ object PhonePasswordAuthHelper {
         is FirebaseAuthInvalidUserException ->
             "No account found with that mobile number or email."
         is FirebaseAuthInvalidCredentialsException ->
-            "Incorrect mobile number/email or password. Please try again."
+            "Incorrect email/mobile number or password. If you signed up with Google, tap Continue with Google, or reset via Forgot Password."
         is FirebaseNetworkException ->
             "Network error. Please check your internet connection and try again."
         is FirebaseAuthException -> when (e.errorCode) {
+            "ERROR_INVALID_CREDENTIAL", "ERROR_WRONG_PASSWORD", "ERROR_INVALID_EMAIL" ->
+                "Incorrect email/mobile number or password. If you signed up with Google, tap Continue with Google, or reset via Forgot Password."
             "ERROR_OPERATION_NOT_ALLOWED" ->
                 "Email/Password sign-in is not enabled yet in Firebase Console."
             "ERROR_TOO_MANY_REQUESTS" ->

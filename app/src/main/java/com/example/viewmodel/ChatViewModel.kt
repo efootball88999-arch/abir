@@ -467,7 +467,13 @@ class ChatViewModel(
         } else {
             text
         }
-        repository.sendMessage(chat, profile, finalText, reply)
+        val fxConfig = com.example.effects.MessageEffectsStore.config.value
+        val wireText = if (fxConfig.enabled) {
+            com.example.effects.MessageEffectCodec.encode(fxConfig.sentEffect, finalText)
+        } else {
+            finalText
+        }
+        repository.sendMessage(chat, profile, wireText, reply)
             .onFailure { error ->
                 _draftText.value = text
                 _replyingTo.value = reply
@@ -888,12 +894,13 @@ class ChatViewModel(
         val profile = (profileState.value as? UiState.Success)?.data
             ?: UserProfile(userId = currentUserId, displayName = "Me")
         val cleanNew = newText.trim()
-        if (cleanNew.isBlank() || cleanNew == targetMessage.text) return
+        val previousReadable = com.example.effects.MessageEffectCodec.stripPrefix(targetMessage.text)
+        if (cleanNew.isBlank() || cleanNew == previousReadable) return
         viewModelScope.launch {
             if (chat.kind() == ChatKind.GROUP) {
                 val historyEntry = EditHistoryEntry(
                     targetMessageId = targetMessage.id,
-                    previousText = targetMessage.text
+                    previousText = previousReadable
                 ).encode()
                 repository.sendGroupPayloadMessage(chat, profile, historyEntry, previewText = null)
             }

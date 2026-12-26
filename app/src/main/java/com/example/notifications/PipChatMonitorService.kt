@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import com.example.R
+import com.example.automation.AutomationEngine
 import com.example.model.CallKind
 import com.example.model.CallSession
 import com.example.model.CallStatus
@@ -67,6 +68,7 @@ class PipChatMonitorService : Service() {
             return
         }
         val uid = user.uid
+        AutomationEngine.start(applicationContext, uid)
         val db = try {
             FirebaseFirestore.getInstance(getString(R.string.firestore_database_id))
         } catch (t: Throwable) {
@@ -101,6 +103,9 @@ class PipChatMonitorService : Service() {
                                 chat.lastMessageSenderId != uid
                             val isAppBackgrounded = !AppForegroundTracker.isInForeground
                             val isCallSummary = chat.lastMessageType == "call"
+                            if (isFromOther && !isCallSummary) {
+                                AutomationEngine.handleIncomingChatUpdate(applicationContext, chat)
+                            }
                             if (isFromOther && isAppBackgrounded && !isCallSummary) {
                                 val title = if (chat.chatType == "group") {
                                     chat.title

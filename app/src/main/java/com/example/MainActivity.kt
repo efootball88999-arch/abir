@@ -116,9 +116,13 @@ import com.example.settings.AppLanguage
 import com.example.settings.AppSettingsStore
 import com.example.settings.ChatAlertAnimationStore
 import com.example.settings.ChatCustomizationStore
+import com.example.settings.ChatTransitionStore
+import com.example.settings.ChatUnreadFlagStore
 import com.example.settings.PrivacySecurityStore
 import com.example.settings.ReactionSettingsStore
 import com.example.ui.components.BartaAvatar
+import com.example.ui.components.ChatHeadController
+import com.example.ui.components.FloatingChatHeadOverlay
 import com.example.ui.components.LiquidGlass
 import com.example.ui.components.LiquidGlassNotificationController
 import com.example.ui.components.LiquidGlassNotificationHost
@@ -139,6 +143,16 @@ import com.example.ui.screens.ChatAlertAnimationSettingsScreen
 import com.example.ui.screens.ChatAppearanceScreen
 import com.example.ui.screens.ChatMediaGalleryScreen
 import com.example.ui.screens.ChatRoomScreen
+import com.example.automation.AutomationEngine
+import com.example.effects.MessageEffectSoundEngine
+import com.example.effects.MessageEffectsStore
+import com.example.ui.screens.ChatTransitionSettingsScreen
+import com.example.ui.screens.MessageEffectsSettingsScreen
+import com.example.ui.screens.SmartAutomationScreen
+import com.example.ui.screens.chatEnterTransition
+import com.example.ui.screens.chatExitTransition
+import com.example.ui.screens.chatPopEnterTransition
+import com.example.ui.screens.chatPopExitTransition
 import com.example.ui.screens.DevicesSessionsScreen
 import com.example.ui.screens.HomeTabsScreen
 import com.example.ui.screens.PrivacySecurityScreen
@@ -188,6 +202,9 @@ private object BartaRoutes {
     const val DEVICES = "devices"
     const val CHAT_APPEARANCE = "chat_appearance"
     const val CHAT_APPEARANCE_CHAT = "chat_appearance/{chatId}"
+    const val CHAT_TRANSITIONS = "chat_transitions"
+    const val MESSAGE_EFFECTS = "message_effects"
+    const val SMART_AUTOMATION = "smart_automation?chatId={chatId}"
     const val ADD_ACCOUNT = "add_account"
 
     fun chatRoute(chatId: String, openSearch: Boolean = false): String = "chat/$chatId?search=$openSearch"
@@ -199,6 +216,7 @@ private object BartaRoutes {
     fun secretSubGroupChatRoute(secretGroupId: String, parentMainGroupId: String = ""): String =
         "secret_sub_group_chat/$secretGroupId?parent=$parentMainGroupId"
     fun chatAppearanceChatRoute(chatId: String): String = "chat_appearance/$chatId"
+    fun smartAutomationRoute(chatId: String = ""): String = "smart_automation?chatId=$chatId"
 }
 
 data class PendingNotificationNav(
@@ -237,6 +255,8 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         AppAppearanceStore.load(this)
         AppSettingsStore.load(this)
+        ChatTransitionStore.load(this)
+        MessageEffectsStore.load(this)
         val initialUid = Firebase.auth.currentUser?.uid
         BartaInstantCache.attachContext(applicationContext)
         if (!initialUid.isNullOrBlank()) {
@@ -259,6 +279,7 @@ class MainActivity : ComponentActivity() {
             // Defer non-critical audio/notification warmup so first frame & chat list load instantly
             delay(1200L)
             com.example.reactions.ReactionSoundEngine.init(appContext)
+            MessageEffectSoundEngine.init(appContext)
             PipNotificationHelper.ensureChannels(appContext)
             PipNotificationHelper.cancelBackgroundNotification(appContext)
             PipChatMonitorService.stop(appContext)
@@ -493,10 +514,13 @@ fun BartaAppNavigation(
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
             BartaInstantCache.clearOnSignOut(context, oldUid)
+            ChatHeadController.clearAll()
+            ChatUnreadFlagStore.resetForSignOut()
             withContext(Dispatchers.IO) {
                 SecretSessionManager.lockAll(context)
             }
             PipChatMonitorService.stop(context)
+            AutomationEngine.stop()
             ActiveCallService.stop(context)
             onUpdateActiveCallPipState(false, false)
             onUpdateCallSecureProtection(false, null)
@@ -513,6 +537,7 @@ fun BartaAppNavigation(
                 SecretSessionManager.lockAll(context)
             }
             PipChatMonitorService.stop(context)
+            AutomationEngine.stop()
             ActiveCallService.stop(context)
             onUpdateActiveCallPipState(false, false)
             onUpdateCallSecureProtection(false, null)
@@ -592,6 +617,12 @@ private fun AuthenticatedBartaApp(
         }
     }
 
+    LaunchedEffect(uid) {
+        if (uid.isNotBlank()) {
+            AutomationEngine.start(context, uid)
+        }
+    }
+
     LaunchedEffect(uid, appSettings.backgroundServiceEnabled, notifPermGranted) {
         if (appSettings.backgroundServiceEnabled && notifPermGranted) {
             delay(1500L)
@@ -611,6 +642,11 @@ private fun AuthenticatedBartaApp(
     val bartaRepository = remember(dbInstance) {
         BartaRepository(dbInstance)
     }
+    val homeActionScope = rememberCoroutineScope()
+    val transitionConfig by ChatTransitionStore.config.collectAsStateWithLifecycle()
+    val blockedUsers by remember(accountRepository, uid) {
+        accountRepository.observeBlockedUsers(uid)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val topChatIdsKey = remember(forwardTargetChats) {
         forwardTargetChats.take(10).joinToString(",") { it.id }
@@ -968,7 +1004,19 @@ private fun AuthenticatedBartaApp(
                 ) + fadeOut(animationSpec = tween(durationMillis = 140))
             }
         ) {
-            composable(BartaRoutes.HOME) {
+            composable(
+                route = BartaRoutes.HOME,
+                exitTransition = {
+                    if (targetState.destination.route == BartaRoutes.CHAT) {
+                        chatExitTransition(transitionConfig)
+                    } else null
+                },
+                popEnterTransition = {
+                    if (initialState.destination.route == BartaRoutes.CHAT) {
+                        chatPopEnterTransition(transitionConfig)
+                    } else null
+                }
+            ) {
                 HomeTabsScreen(
                     currentUserId = uid,
                     viewModel = mainViewModel,
@@ -985,7 +1033,39 @@ private fun AuthenticatedBartaApp(
                     onOpenChatAppearance = {
                         navController.navigate(BartaRoutes.CHAT_APPEARANCE)
                     },
-                    onOpenAccountSwitcher = { showAccountSwitcher = true }
+                    onOpenAccountSwitcher = { showAccountSwitcher = true },
+                    blockedUsers = blockedUsers,
+                    onToggleArchiveChat = { target ->
+                        homeActionScope.launch { accountRepository.toggleArchiveChat(target) }
+                    },
+                    onToggleMuteChat = { target ->
+                        homeActionScope.launch { accountRepository.toggleMuteChat(target) }
+                    },
+                    onRestrictPeer = { targetUid, name, handle, colorHex ->
+                        homeActionScope.launch {
+                            accountRepository.blockOrRestrictUser(
+                                targetUid = targetUid,
+                                displayName = name,
+                                handle = handle,
+                                avatarColorHex = colorHex,
+                                restrictedOnly = true
+                            )
+                        }
+                    },
+                    onBlockPeer = { targetUid, name, handle, colorHex ->
+                        homeActionScope.launch {
+                            accountRepository.blockOrRestrictUser(
+                                targetUid = targetUid,
+                                displayName = name,
+                                handle = handle,
+                                avatarColorHex = colorHex,
+                                restrictedOnly = false
+                            )
+                        }
+                    },
+                    onUnblockPeer = { targetUid ->
+                        homeActionScope.launch { accountRepository.unblockUser(targetUid) }
+                    }
                 )
             }
 
@@ -997,7 +1077,9 @@ private fun AuthenticatedBartaApp(
                         type = NavType.BoolType
                         defaultValue = false
                     }
-                )
+                ),
+                enterTransition = { chatEnterTransition(transitionConfig) },
+                popExitTransition = { chatPopExitTransition(transitionConfig) }
             ) { backStackEntry ->
                 val chatId = backStackEntry.arguments?.getString("chatId").orEmpty()
                 val openSearch = backStackEntry.arguments?.getBoolean("search") ?: false
@@ -1111,6 +1193,9 @@ private fun AuthenticatedBartaApp(
                     },
                     onOpenProfileInfo = {
                         navController.navigate(BartaRoutes.chatInfoRoute(chatId))
+                    },
+                    onOpenScheduleMessage = { targetChatId ->
+                        navController.navigate(BartaRoutes.smartAutomationRoute(targetChatId))
                     },
                     onOpenMediaGallery = {
                         navController.navigate(BartaRoutes.chatMediaGalleryRoute(chatId))
@@ -1316,6 +1401,9 @@ private fun AuthenticatedBartaApp(
                     onBack = { navController.popBackStack() },
                     onOpenProfile = { navController.navigate(BartaRoutes.PROFILE) },
                     onOpenChatAppearance = { navController.navigate(BartaRoutes.CHAT_APPEARANCE) },
+                    onOpenChatTransitions = { navController.navigate(BartaRoutes.CHAT_TRANSITIONS) },
+                    onOpenMessageEffects = { navController.navigate(BartaRoutes.MESSAGE_EFFECTS) },
+                    onOpenSmartAutomation = { navController.navigate(BartaRoutes.smartAutomationRoute()) },
                     onOpenReactionSettings = { navController.navigate(BartaRoutes.REACTION_SETTINGS) },
                     onOpenChatAlertAnimation = { navController.navigate(BartaRoutes.CHAT_ALERT_ANIMATION) },
                     onOpenPrivacySecurity = { navController.navigate(BartaRoutes.PRIVACY_SECURITY) },
@@ -1348,6 +1436,37 @@ private fun AuthenticatedBartaApp(
 
             composable(BartaRoutes.CHAT_ALERT_ANIMATION) {
                 ChatAlertAnimationSettingsScreen(
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(BartaRoutes.CHAT_TRANSITIONS) {
+                ChatTransitionSettingsScreen(
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(BartaRoutes.MESSAGE_EFFECTS) {
+                MessageEffectsSettingsScreen(
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(
+                route = BartaRoutes.SMART_AUTOMATION,
+                arguments = listOf(
+                    navArgument("chatId") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    }
+                )
+            ) { entry ->
+                val preChatId = entry.arguments?.getString("chatId").orEmpty()
+                SmartAutomationScreen(
+                    currentUserId = uid,
+                    currentUserName = currentProfile?.displayName?.ifBlank { user.displayName.orEmpty() }?.ifBlank { "You" } ?: "You",
+                    availableChats = forwardTargetChats,
+                    preselectedChatId = preChatId,
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -1508,11 +1627,23 @@ private fun AuthenticatedBartaApp(
                     if (activeCallId != null) {
                         isCallMinimized = true
                     }
+                    ChatUnreadFlagStore.clearUnread(context, uid, targetChatId)
                     navController.navigate(BartaRoutes.chatRoute(targetChatId)) {
                         launchSingleTop = true
                     }
                 },
                 modifier = Modifier.align(Alignment.TopCenter)
+            )
+
+            FloatingChatHeadOverlay(
+                currentOpenChatId = openChatId,
+                onOpenChat = { targetChatId ->
+                    ChatUnreadFlagStore.clearUnread(context, uid, targetChatId)
+                    navController.navigate(BartaRoutes.chatRoute(targetChatId)) {
+                        launchSingleTop = true
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
             )
         }
 

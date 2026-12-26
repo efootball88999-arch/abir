@@ -111,6 +111,24 @@ fun formatMessageTimeOnly(timestamp: Timestamp?): String {
     return SimpleDateFormat("h:mm a", Locale.getDefault()).format(date)
 }
 
+fun formatMessageFullDateTime(timestamp: Timestamp?): String {
+    val date = (timestamp ?: Timestamp.now()).toDate()
+    val cal = Calendar.getInstance().apply { time = date }
+    val today = Calendar.getInstance()
+    val yesterday = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+    val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(date)
+    return when {
+        cal.get(Calendar.YEAR) == today.get(Calendar.YEAR) &&
+            cal.get(Calendar.DAY_OF_YEAR) == today.get(Calendar.DAY_OF_YEAR) ->
+            "Today • $timeStr"
+        cal.get(Calendar.YEAR) == yesterday.get(Calendar.YEAR) &&
+            cal.get(Calendar.DAY_OF_YEAR) == yesterday.get(Calendar.DAY_OF_YEAR) ->
+            "Yesterday • $timeStr"
+        else ->
+            SimpleDateFormat("MMM d, yyyy • h:mm a", Locale.getDefault()).format(date)
+    }
+}
+
 @Composable
 fun BartaAvatar(
     name: String,
@@ -379,11 +397,16 @@ fun NewChatBottomSheet(
 fun CreateGroupBottomSheet(
     contacts: List<Contact>,
     isBusy: Boolean,
+    initialSelectedUids: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onCreateGroup: (String, List<Contact>) -> Unit
 ) {
     var groupName by remember { mutableStateOf("") }
-    val selectedIds = remember { mutableStateListOf<String>() }
+    val selectedIds = remember {
+        mutableStateListOf<String>().apply {
+            addAll(initialSelectedUids.distinct())
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,

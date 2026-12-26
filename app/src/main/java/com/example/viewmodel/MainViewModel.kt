@@ -38,7 +38,8 @@ import kotlinx.coroutines.launch
 enum class ChatFilter {
     ALL,
     PINNED,
-    GROUPS
+    GROUPS,
+    ARCHIVED
 }
 
 sealed interface MainEvent {
@@ -100,10 +101,12 @@ class MainViewModel(
             is UiState.Success -> {
                 val q = query.trim().lowercase()
                 val filtered = state.data.filter { chat ->
+                    val archived = chat.isArchivedBy(currentUserId)
                     val filterMatches = when (filter) {
-                        ChatFilter.ALL -> true
-                        ChatFilter.PINNED -> chat.isPinnedBy(currentUserId)
-                        ChatFilter.GROUPS -> chat.kind() == ChatKind.GROUP
+                        ChatFilter.ALL -> !archived
+                        ChatFilter.PINNED -> !archived && chat.isPinnedBy(currentUserId)
+                        ChatFilter.GROUPS -> !archived && chat.kind() == ChatKind.GROUP
+                        ChatFilter.ARCHIVED -> archived
                     }
                     val queryMatches = q.isBlank() ||
                         chat.displayTitle(currentUserId, "Personal Notes (You)").lowercase().contains(q) ||

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Policy
+import androidx.compose.material.icons.filled.ScheduleSend
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.SwitchAccount
@@ -124,8 +126,10 @@ import com.example.secret.SecretSessionManager
 import com.example.settings.AppFontSize
 import com.example.settings.AppLanguage
 import com.example.settings.AppSettingsStore
+import com.example.effects.MessageEffectsStore
 import com.example.settings.ChatAlertAnimationStore
 import com.example.settings.ChatCustomizationStore
+import com.example.settings.ChatTransitionStore
 import com.example.settings.ChatTranslateLanguage
 import com.example.settings.PrivacySecurityStore
 import com.example.settings.ReactionSettingsStore
@@ -169,6 +173,9 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenProfile: () -> Unit,
     onOpenChatAppearance: () -> Unit = {},
+    onOpenChatTransitions: () -> Unit = {},
+    onOpenMessageEffects: () -> Unit = {},
+    onOpenSmartAutomation: () -> Unit = {},
     onOpenReactionSettings: () -> Unit = {},
     onOpenChatAlertAnimation: () -> Unit = {},
     onOpenPrivacySecurity: () -> Unit = {},
@@ -185,6 +192,8 @@ fun SettingsScreen(
     val settings by AppSettingsStore.settings.collectAsStateWithLifecycle()
     val appearance by AppAppearanceStore.settings.collectAsStateWithLifecycle()
     val chatCustom by ChatCustomizationStore.globalConfig.collectAsStateWithLifecycle()
+    val chatTransitionConfig by ChatTransitionStore.config.collectAsStateWithLifecycle()
+    val messageEffectsConfig by MessageEffectsStore.config.collectAsStateWithLifecycle()
     val reactionSettings by ReactionSettingsStore.settings.collectAsStateWithLifecycle()
     val chatAlertConfig by ChatAlertAnimationStore.config.collectAsStateWithLifecycle()
     val privacyConfig by PrivacySecurityStore.config.collectAsStateWithLifecycle()
@@ -382,6 +391,34 @@ fun SettingsScreen(
                         subtitle = "${chatCustom.bubbleStyle.displayName} • Avatars, colors, fonts & live preview",
                         onClick = onOpenChatAppearance,
                         testTag = "settings_chat_appearance_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.Filled.Animation,
+                        title = "Chat Open Transitions",
+                        subtitle = "${chatTransitionConfig.style.title} • ${chatTransitionConfig.speed.title} speed & live preview",
+                        onClick = onOpenChatTransitions,
+                        testTag = "settings_chat_transitions_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.Filled.AutoAwesome,
+                        title = "Message Effects",
+                        subtitle = if (messageEffectsConfig.enabled) {
+                            "Sent: ${messageEffectsConfig.sentEffect.emoji} ${messageEffectsConfig.sentEffect.title} • 18 effects & preview"
+                        } else {
+                            "Disabled • Tap to enable 18 animated effects"
+                        },
+                        onClick = onOpenMessageEffects,
+                        testTag = "settings_message_effects_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.Filled.ScheduleSend,
+                        title = "Smart Auto Message & Reply",
+                        subtitle = "Scheduled messages, recurring sends, AI auto reply & dashboard",
+                        onClick = onOpenSmartAutomation,
+                        testTag = "settings_smart_automation_row"
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingsActionRow(
